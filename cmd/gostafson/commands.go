@@ -21,6 +21,8 @@ func (a *app) command(ctx context.Context, chatID, text string) string {
 		return a.profiles()
 	case "/projects", "/project":
 		return a.projectCommand(ctx, chatID, text)
+	case "/skill", "/skills":
+		return a.skillList(chatID)
 	case "/status":
 		return a.status(ctx, chatID)
 	default:
@@ -43,6 +45,7 @@ func (a *app) help(chatID string) string {
   /projects  list projects; /project <name> attaches one, /project off detaches
   /project cloud on|off   let cloud profiles use the attached project (off by default)
   /project new <name>   create a project; send files with the caption /add to add sources
+  /skill     list skills; /skill <name> <request> follows one for that message
   /help      this list
   /exit      quit (CLI only; also /quit or Ctrl-D)
 tags: %[1]s (no tag: @%[2]s)
@@ -51,6 +54,37 @@ tags: %[1]s (no tag: @%[2]s)
   cloud tags apply to their own message only, unless the profile has
   sticky = true in config (see /profiles).
 add think=true anywhere in a message to turn on reasoning`, strings.Join(tags, " "), a.sticky.Active(chatID), a.cfg.DefaultProfile)
+}
+
+// skillList lists the enabled skills, whether this chat's profile may use
+// each, and why not.
+func (a *app) skillList(chatID string) string {
+	names := a.skills.Names()
+	if len(names) == 0 {
+		return "no skills enabled; add a [skills.<name>] section to config for a folder in " + a.cfg.SkillsDir
+	}
+	p := a.cfg.Profiles[a.sticky.Active(chatID)]
+	var b strings.Builder
+	for _, n := range names {
+		sk, _ := a.skills.Get(n)
+		switch {
+		case sk.Err != nil:
+			fmt.Fprintf(&b, "%s: UNAVAILABLE: %v\n", n, sk.Err)
+		case !sk.Allowed(p):
+			fmt.Fprintf(&b, "%s: not for @%s\n", n, p.Name)
+		default:
+			fmt.Fprintf(&b, "%s: %s\n", n, short(sk.Description, 120))
+		}
+	}
+	b.WriteString("/skill <name> <request> follows a skill for one message; models can also load one when a request fits")
+	return b.String()
+}
+
+func short(s string, n int) string {
+	if r := []rune(s); len(r) > n {
+		return string(r[:n-1]) + "…"
+	}
+	return s
 }
 
 // profiles lists each profile: tag, model, server host, and notes.

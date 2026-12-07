@@ -125,10 +125,18 @@ type Turn struct {
 }
 
 // With adds tools for this turn only, such as an attached project's search
-// tools (PRD D37). They go through the same checks, approvals and audit
-// records as the profile's own; everything else stays denied.
+// tools (PRD D37) or skill_load (PRD D39). They go through the same checks,
+// approvals and audit records as the profile's own; everything else stays
+// denied. Calls add up; a name the turn already has is not replaced.
 func (t *Turn) With(extra map[string]tools.Tool) *Turn {
-	t.extra = extra
+	if t.extra == nil {
+		t.extra = map[string]tools.Tool{}
+	}
+	for n, tl := range extra {
+		if _, ok := t.tool(n); !ok {
+			t.extra[n] = tl
+		}
+	}
 	return t
 }
 

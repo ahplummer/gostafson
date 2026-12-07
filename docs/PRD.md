@@ -206,6 +206,7 @@ It is also a learning project: every piece should be code the owner wrote and un
 - `vault-ingest` runs against a fake vault in `evals/fixtures/vault/` (pending files, a held file, a rename, a fake secret): the scanner runs once by hash, the held file is not compiled, the secret is flagged, nothing in `raw/` changes.
 - Changing `vault_ingest.py` without updating its hash in config makes the run refuse it.
 - Tests: variable filling and refusal, `local.md` appended, skills limited to their profiles, `cloud = false` keeps a skill from cloud profiles, script hash check, sandbox write limits, read-only paths.
+- Status (2026-12-07): in progress. Loading, filling, `local.md`, `/skill`, `skill_load`/`skill_read`, profile and cloud limits, `make push-skills` and `skills/infographic` built and tested; the template check runs in `make test`. On the host's 9B model, "@code make an infographic of a three step pipeline" called `skill_load`, read `template.html` with `skill_read` and wrote `graphics/pipeline.html` in the house style (4 model calls, 174 s). Not deployed. Left: read-only paths, script hashes and the sandbox, `skills/vault-ingest`.
 
 **M9: Scheduled tasks (autonomy)**
 - A `[[tasks]]` entry for `vault-ingest` at `weekdays 06:00` runs on its own: it pulls the agent's vault clone, runs the skill, commits and pushes, and posts one `[task: vault-ingest]` summary to the report chat; the owner's Mac gets the commit through Obsidian Git. With nothing pending it posts nothing.
@@ -224,8 +225,8 @@ It is also a learning project: every piece should be code the owner wrote and un
 | Question | Needed by |
 |---|---|
 | Scheduled tasks: tasks triggered by events (a new file in a project's sources, a new message on a channel) as well as by time; a notice after repeated failures; whether a task may use a sticky cloud profile without naming it | M9 |
-| Which model compiles the vault: the local 9B model (private, weak at summarizing into the right pages), a cloud profile (good, but private notes go to OpenRouter), or local for the scan and quick fixes with only the pending files sent to the cloud after approval | M8 |
-| Skill scripts: allow `python3 -I` under the hash and sandbox rule (D39), or rewrite scanners like `vault_ingest.py` as Go tools | M8 |
+| Which model compiles the vault: the local 9B model (private, weak at summarizing into the right pages), a cloud profile (good, but private notes go to OpenRouter), or local for the scan and quick fixes with only the pending files sent to the cloud after approval | answered (2026-12-07): local for the scan and quick fixes; only the pending files go to a cloud profile, after approval |
+| Skill scripts: allow `python3 -I` under the hash and sandbox rule (D39), or rewrite scanners like `vault_ingest.py` as Go tools | answered (2026-12-07): `python3 -I`, pinned by hash, under `sandbox-exec` (D39) |
 | Ollama runs as a LaunchAgent of the admin user, so after an unattended reboot it doesn't start until someone logs in, and local profiles fail until then (cloud profiles and the transports keep working). Run it as a LaunchDaemon? | later |
 | Credit limit on the OpenRouter key (models: one profile each, FR-2) | open |
 | Coding model: `qwen3-coder:30b` (needs model swapping) or `qwen2.5-coder:14b` (tool calls less reliable); prompt-cache reuse is a criterion (M5) | M5 |

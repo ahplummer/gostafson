@@ -38,6 +38,7 @@ type Turn struct {
 	DurationMS       int64     `json:"duration_ms"`
 	Images           []Image   `json:"images,omitempty"`  // images sent with the message: never the data
 	Project          string    `json:"project,omitempty"` // the attached project, when its context and tools were used
+	Skill            string    `json:"skill,omitempty"`   // the skill loaded with /skill for this turn
 	Error            string    `json:"error,omitempty"`
 }
 

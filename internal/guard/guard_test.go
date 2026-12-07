@@ -368,3 +368,31 @@ func TestTurnWithExtraTools(t *testing.T) {
 		t.Errorf("audit has %d project_search records, want 2", n)
 	}
 }
+
+// With adds up across calls (a project's tools and the skills' tools in one
+// turn), and an added tool can't replace one the turn already has.
+func TestTurnWithAddsUp(t *testing.T) {
+	g, _, _ := fixture(t, "read_file")
+	tool := func(name, out string) tools.Tool {
+		return tools.Tool{Def: client.Tool{Type: "function", Function: client.ToolFunction{Name: name}},
+			Run: func(context.Context, *os.Root, json.RawMessage) (string, error) { return out, nil }}
+	}
+	turn := g.ForTurn("c", "t", "s", nil).
+		With(map[string]tools.Tool{"project_search": tool("project_search", "project")}).
+		With(map[string]tools.Tool{"skill_load": tool("skill_load", "skill"), "read_file": tool("read_file", "fake"), "project_search": tool("project_search", "fake")}).
+		With(nil)
+	var names []string
+	for _, d := range turn.Definitions() {
+		names = append(names, d.Function.Name)
+	}
+	if got := strings.Join(names, ","); got != "project_search,read_file,skill_load" {
+		t.Errorf("definitions = %s", got)
+	}
+	ctx := context.Background()
+	if out, _ := turn.Call(ctx, "project_search", `{}`); out != "project" {
+		t.Errorf("project_search replaced: %q", out)
+	}
+	if out, _ := turn.Call(ctx, "read_file", `{"path":"missing.txt"}`); out == "fake" {
+		t.Error("read_file replaced by an added tool")
+	}
+}

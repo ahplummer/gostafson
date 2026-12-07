@@ -15,6 +15,8 @@ PROJECT_FILES = find . -type f \( -iname '*.pdf' -o -iname '*.md' -o -iname '*.m
   -o -iname '*.png' -o -iname '*.jpg' -o -iname '*.jpeg' -o -iname '*.heic' -o -iname '*.gif' -o -iname '*.webp' \) -not -path '*/.*' -print0
 REMOTE_SECRETS ?= /Users/$(AGENT_USER)/secrets.toml
 REMOTE_CONFIG  ?= /usr/local/etc/gostafson/config.toml
+# skills_dir and skills_local_dir on the host (the defaults: beside the config)
+REMOTE_SKILLS  ?= /usr/local/etc/gostafson
 HOST_CONFIG    ?= config.host.toml
 PLIST          ?= /Library/LaunchDaemons/com.gostafson.agent.plist
 CONFIG      ?= config.local.toml
@@ -24,7 +26,7 @@ TUNNEL_LMS_PORT    ?= 1234
 VERSION := $(shell git describe --always --dirty 2>/dev/null || echo dev)
 BIN     := dist/gostafson
 
-.PHONY: build test eval push-project test-integration run remote tunnel models deploy rollback push-secrets push-config setup versions logs service-log service-status clean check-host
+.PHONY: build test eval push-project test-integration run remote tunnel models deploy rollback push-secrets push-config push-skills setup versions logs service-log service-status clean check-host
 
 # Fails fast, before test and build, when DEPLOY_HOST is missing.
 check-host:
@@ -145,6 +147,20 @@ push-config: check-host
 	scp $(HOST_CONFIG) $(DEPLOY_HOST):.gostafson-config.tmp
 	ssh -t $(DEPLOY_HOST) 'sudo install -o root -g wheel -m 644 .gostafson-config.tmp $(REMOTE_CONFIG); rc=$$?; rm -f .gostafson-config.tmp; exit $$rc'
 	@echo "installed $(REMOTE_CONFIG); restart to apply: sudo launchctl kickstart -k $(SERVICE)"
+
+# Install skills/ and skills.local/ (your private rules, gitignored) beside
+# the host's config, owned by root: the agent can read them but not change
+# them. Replaces what was there. Enable each with [skills.<name>] in the config.
+push-skills: check-host
+	@go test ./internal/skills -run 'TestTemplates' >/dev/null || { echo "skill template check failed; run: go test ./internal/skills"; exit 1; }
+	@mkdir -p skills.local
+	COPYFILE_DISABLE=1 tar -czf - skills skills.local \
+	  | ssh $(DEPLOY_HOST) 'rm -rf .gostafson-skills.tmp && mkdir .gostafson-skills.tmp && tar -xzf - -C .gostafson-skills.tmp'
+	ssh -t $(DEPLOY_HOST) 'set -e; t=.gostafson-skills.tmp; \
+	  for d in skills skills.local; do sudo rm -rf $(REMOTE_SKILLS)/$$d; sudo cp -R $$t/$$d $(REMOTE_SKILLS)/$$d; \
+	  sudo chown -R root:wheel $(REMOTE_SKILLS)/$$d; sudo chmod -R u=rwX,go=rX $(REMOTE_SKILLS)/$$d; done; \
+	  rm -rf $$t'
+	@echo "installed $(REMOTE_SKILLS)/skills and skills.local; restart to apply: sudo launchctl kickstart -k $(SERVICE)"
 
 # Copy deploy/ to the host and run setup.sh with sudo (see the script's header).
 setup: check-host

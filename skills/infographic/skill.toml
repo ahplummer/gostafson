@@ -1,0 +1,5 @@
+# Variables for SKILL.md and its files, written {{name}} there. Set values in
+# the host config: [skills.infographic] vars = { output_dir = "..." }
+[vars.output_dir]
+description = "folder inside the profile's root where finished graphics are saved"
+default = "graphics"

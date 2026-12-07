@@ -99,3 +99,17 @@ api_key = "openrouter"
 base_url = "https://openrouter.ai/api/v1"
 model = "openai/gpt-5.6-luna"
 api_key = "openrouter"
+
+
+# Skills (PRD D39): templates in skills/NAME/ (SKILL.md, skill.toml), filled
+# in with your values. Only skills with a [skills.NAME] section load. The
+# model sees each one's name and description and loads it with skill_load;
+# "/skill NAME request" loads one for a message. Private rules go in
+# skills.local/NAME/local.md (gitignored), appended when the skill loads.
+# skills_dir = "skills"              # top-level keys: put these above the first [section]
+# skills_local_dir = "skills.local"  # both default to these, beside this file (make push-skills puts them there)
+#
+# [skills.infographic]
+# vars = { output_dir = "graphics" }  # saved inside the profile's root
+# profiles = ["code"]                 # it writes a file: a profile with write_file
+# cloud = false                       # true lets cloud profiles load it too

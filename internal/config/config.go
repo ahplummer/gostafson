@@ -30,6 +30,25 @@ type Config struct {
 	Loop           Loop                `toml:"loop"`
 	Projects       Projects            `toml:"projects"`
 	Profiles       map[string]*Profile `toml:"profiles"`
+	// SkillsDir holds the skill templates, one folder each (PRD D39, FR-21).
+	// Default: "skills" beside the config file.
+	SkillsDir string `toml:"skills_dir"`
+	// SkillsLocalDir holds the owner's private rules, <name>/local.md.
+	// Default: "skills.local" beside the config file.
+	SkillsLocalDir string            `toml:"skills_local_dir"`
+	Skills         map[string]*Skill `toml:"skills"`
+}
+
+// Skill enables one skill template and fills it in (PRD D39). Only skills
+// with a [skills.<name>] section are loaded.
+type Skill struct {
+	Vars map[string]string `toml:"vars"` // values for the template's {{variables}}
+	// Profiles that may use the skill; empty means every profile that passes
+	// the cloud rule.
+	Profiles []string `toml:"profiles"`
+	// Cloud lets remote profiles use the skill. Default off: the skill's text
+	// and the owner's values stay on this machine.
+	Cloud bool `toml:"cloud"`
 }
 
 // Projects configures project directories and their search (PRD D37).
@@ -172,6 +191,14 @@ func Load(path string) (*Config, error) {
 			p.Root = resolve(base, p.Root)
 		}
 	}
+	if c.SkillsDir == "" {
+		c.SkillsDir = "skills"
+	}
+	if c.SkillsLocalDir == "" {
+		c.SkillsLocalDir = "skills.local"
+	}
+	c.SkillsDir = resolve(base, expandHome(c.SkillsDir))
+	c.SkillsLocalDir = resolve(base, expandHome(c.SkillsLocalDir))
 
 	if err := c.validate(); err != nil {
 		return nil, fmt.Errorf("config %s: %w", path, err)
@@ -301,6 +328,19 @@ func (c *Config) validate() error {
 		}
 		if (c.Web.Token == "") == (c.Web.TokenEnv == "") {
 			errs = append(errs, errors.New("web: set exactly one of token or token_env"))
+		}
+	}
+	for name, sk := range c.Skills {
+		if !profileName.MatchString(name) {
+			errs = append(errs, fmt.Errorf("skill name %q: use lowercase letters, digits, - or _", name))
+		}
+		if sk == nil {
+			continue
+		}
+		for _, p := range sk.Profiles {
+			if _, ok := c.Profiles[p]; !ok {
+				errs = append(errs, fmt.Errorf("skills.%s.profiles: no profile %q", name, p))
+			}
 		}
 	}
 	if c.WhiteNoise.Socket != "" && len(c.WhiteNoise.AllowedSenders) == 0 {

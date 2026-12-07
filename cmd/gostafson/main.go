@@ -26,6 +26,7 @@ import (
 	"github.com/ahplummer/gostafson/internal/projects"
 	"github.com/ahplummer/gostafson/internal/router"
 	"github.com/ahplummer/gostafson/internal/sessions"
+	"github.com/ahplummer/gostafson/internal/skills"
 	"github.com/ahplummer/gostafson/internal/transport"
 )
 
@@ -97,6 +98,17 @@ func run(configPath string, showReasoning bool, logger *slog.Logger) error {
 	}
 	defer projectStore.Close()
 
+	skillSet, err := skills.Load(cfg.SkillsDir, cfg.SkillsLocalDir, cfg.Skills)
+	if err != nil {
+		return err
+	}
+	defer skillSet.Close()
+	for _, n := range skillSet.Names() {
+		if sk, _ := skillSet.Get(n); sk.Err != nil {
+			logger.Warn("skill unavailable", "skill", n, "reason", sk.Err)
+		}
+	}
+
 	clients := make(map[string]*client.Client, len(cfg.Profiles))
 	guards := make(map[string]*guard.Guard, len(cfg.Profiles))
 	for name, p := range cfg.Profiles {
@@ -119,14 +131,14 @@ func run(configPath string, showReasoning bool, logger *slog.Logger) error {
 	}
 	a := &app{cfg: cfg, router: rt, sticky: sticky, images: images, vision: map[string]bool{}, models: models, store: store, clients: clients, guards: guards, audit: auditLog,
 		showReasoning: showReasoning, log: logger, workers: map[string]chan transport.Message{},
-		projects: projectStore, attached: map[string]string{}, loaded: map[string]string{}, listing: map[string][]string{}}
+		projects: projectStore, skills: skillSet, attached: map[string]string{}, loaded: map[string]string{}, listing: map[string][]string{}}
 	extractor.Describe = a.describeImage
 
 	var trs []transport.Transport
 	var cli *transport.CLI
 	if cfg.CLI.On() {
 		cli = transport.NewStdio()
-		words := []string{"/help", "/new", "/chats", "/chat", "/title", "/delete", "/move", "/profiles", "/projects", "/project", "/add", "/status", "/reset", "/exit"}
+		words := []string{"/help", "/new", "/chats", "/chat", "/title", "/delete", "/move", "/profiles", "/projects", "/project", "/skill", "/add", "/status", "/reset", "/exit"}
 		for _, t := range rt.Tags() {
 			words = append(words, "@"+t)
 		}
@@ -193,6 +205,7 @@ type app struct {
 	images        *media.Store      // each chat's current images (PRD D34)
 	models        map[string]string // profile -> model, for labeling replies (PRD D36)
 	projects      *projects.Store
+	skills        *skills.Set // enabled skills, filled in (PRD D39)
 	projMu        sync.Mutex
 	attached      map[string]string   // chat -> attached project (PRD D37)
 	loaded        map[string]string   // chat -> conversation whose profile and project are in sticky/attached (PRD D38)
@@ -238,6 +251,21 @@ func (a *app) handle(ctx context.Context, tr transport.Transport, msg transport.
 		}
 		added += "\n\n"
 	}
+	var skill *skills.Skill // "/skill <name> <request>": the skill's text for this turn (PRD D39)
+	if f := strings.Fields(text); len(f) > 1 && f[0] == "/skill" {
+		sk, ok := a.skills.Get(f[1])
+		if !ok {
+			return added + fmt.Sprintf("no skill %q; /skill lists them", f[1])
+		}
+		if sk.Err != nil {
+			return added + sk.Err.Error()
+		}
+		skill = sk
+		text = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(strings.TrimPrefix(text, "/skill")), f[1]))
+		if text == "" && len(msg.Images) == 0 {
+			text = "Use the " + sk.Name + " skill."
+		}
+	}
 	if strings.HasPrefix(text, "/") && len(msg.Images) == 0 {
 		return added + a.command(ctx, msg.ChatID, text)
 	}
@@ -279,6 +307,15 @@ func (a *app) handle(ctx context.Context, tr transport.Transport, msg transport.
 	profile := a.cfg.Profiles[route.Profile]
 	if profile.MissingKey != "" {
 		return fmt.Sprintf("@%s is unavailable: %s", route.Profile, profile.MissingKey)
+	}
+	if skill != nil && !skill.Allowed(profile) {
+		var ok []string
+		for _, n := range a.cfg.ProfileNames() {
+			if skill.Allowed(a.cfg.Profiles[n]) {
+				ok = append(ok, "@"+n)
+			}
+		}
+		return added + fmt.Sprintf("@%s can't use the %s skill; it's for %s", route.Profile, skill.Name, strings.Join(ok, " "))
 	}
 
 	var ims []media.Image
@@ -333,6 +370,18 @@ func (a *app) handle(ctx context.Context, tr transport.Transport, msg transport.
 		}
 	}
 
+	// Skills: names and descriptions every turn, a body only when loaded with
+	// /skill or skill_load (PRD D39).
+	usable := a.skills.For(profile)
+	if extra := skills.Prompt(usable); extra != "" || skill != nil {
+		if skill != nil {
+			extra = strings.TrimSpace(extra + "\n\n" + skill.Loaded())
+		}
+		pp := *runProfile
+		pp.SystemPrompt = strings.TrimSpace(pp.SystemPrompt + "\n\n" + extra)
+		runProfile = &pp
+	}
+
 	if conv.Summary != "" { // what fell out of the recent window (PRD D38)
 		pp := *runProfile
 		pp.SystemPrompt = strings.TrimSpace(pp.SystemPrompt + "\n\n## Earlier in this conversation\n" +
@@ -351,6 +400,7 @@ func (a *app) handle(ctx context.Context, tr transport.Transport, msg transport.
 	if proj != nil {
 		tools = tools.With(proj.Tools())
 	}
+	tools = tools.With(skills.Tools(usable))
 	start := time.Now()
 	res, err := loop.Run(turnCtx, a.clients[route.Profile], tools, loop.Turn{
 		Profile:   runProfile,
@@ -378,6 +428,9 @@ func (a *app) handle(ctx context.Context, tr transport.Transport, msg transport.
 	}
 	if proj != nil {
 		rec.Project = proj.Name
+	}
+	if skill != nil {
+		rec.Skill = skill.Name
 	}
 	for _, im := range ims {
 		rec.Images = append(rec.Images, audit.Image{Name: im.Name, MediaType: im.MediaType, Bytes: len(im.Data), SHA256: im.SHA256()})

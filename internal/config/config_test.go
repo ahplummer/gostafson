@@ -366,3 +366,30 @@ func TestHostExampleLoads(t *testing.T) {
 		t.Errorf("code root = %q", c.Profiles["code"].Root)
 	}
 }
+
+func TestSkillsConfig(t *testing.T) {
+	dir := t.TempDir()
+	c, err := Load(write(t, dir, "c.toml", minimal+`
+[skills.infographic]
+vars = { output_dir = "out" }
+profiles = ["default"]
+`, 0o644))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.SkillsDir != filepath.Join(dir, "skills") || c.SkillsLocalDir != filepath.Join(dir, "skills.local") {
+		t.Errorf("skills dirs = %q, %q", c.SkillsDir, c.SkillsLocalDir)
+	}
+	if sk := c.Skills["infographic"]; sk == nil || sk.Vars["output_dir"] != "out" || sk.Cloud {
+		t.Errorf("skill = %+v", sk)
+	}
+	for name, body := range map[string]string{
+		"unknown profile": "[skills.x]\nprofiles = [\"nope\"]\n",
+		"bad name":        "[skills.\"Bad Name\"]\n",
+		"unknown key":     "[skills.x]\nscript = \"run.sh\"\n",
+	} {
+		if _, err := Load(write(t, dir, "bad.toml", minimal+body, 0o644)); err == nil {
+			t.Errorf("%s: loaded", name)
+		}
+	}
+}
