@@ -95,9 +95,13 @@ func TestPlainCLIHasNoEscapes(t *testing.T) {
 	c := NewCLI(strings.NewReader(""), &out)
 	c.Banner("v1")
 	c.Busy("cli")()
+	c.Progress("cli", "write_file a.txt")
 	c.Send(context.Background(), "cli", "hi `x`\n[code | m | 1.0s | 3 tok]")
 	if strings.Contains(out.String(), "\033") {
 		t.Errorf("escape codes without color: %q", out.String())
+	}
+	if strings.Contains(out.String(), "a.txt") {
+		t.Errorf("progress line without color: %q", out.String())
 	}
 	if !strings.Contains(out.String(), "┏━╸┏━┓") || !strings.Contains(out.String(), "v1") {
 		t.Errorf("banner missing: %q", out.String())
@@ -121,6 +125,7 @@ func TestColorSpinnerStopsCleanly(t *testing.T) {
 	c.Color = true
 	done := c.Busy("cli")
 	time.Sleep(250 * time.Millisecond)
+	c.Progress("cli", "write_file a.txt")
 	ans, err := c.Ask(context.Background(), "cli", "overwrite a? [y/N]")
 	if err != nil || ans != "y" {
 		t.Fatalf("ask = %q, %v", ans, err)
@@ -133,7 +138,7 @@ func TestColorSpinnerStopsCleanly(t *testing.T) {
 		t.Error("spinner kept drawing after done()")
 	}
 	s := out.String()
-	if !strings.Contains(s, "…") || !strings.Contains(s, "overwrite a? [y/N]") {
+	if !strings.Contains(s, "…") || !strings.Contains(s, "overwrite a? [y/N]") || !strings.Contains(s, "· write_file a.txt") {
 		t.Errorf("out = %q", s)
 	}
 }

@@ -3,6 +3,7 @@ package transport
 import (
 	"bufio"
 	"context"
+	"errors"
 	"log/slog"
 	"net"
 	"net/http"
@@ -144,6 +145,9 @@ func TestWebMessagesAndApproval(t *testing.T) {
 			}
 		}
 		if strings.Contains(line, `"type":"ready"`) {
+			if !strings.Contains(line, `"page":"`+pageHash+`"`) || len(pageHash) != 16 {
+				t.Errorf("ready event without the page hash: %s", line)
+			}
 			break
 		}
 	}
@@ -266,6 +270,9 @@ func TestWebPendingState(t *testing.T) {
 		"user busy ask answered":      "busy",
 		"user busy ask answered idle": "",
 		"busy idle busy":              "busy",
+		"busy progress progress":      "busy,progress", // the latest line only
+		"busy progress idle":          "",
+		"busy progress idle busy":     "busy", // a new turn starts without the old line
 	} {
 		var got []string
 		for _, e := range pendingState(ev(strings.Fields(in)...)) {
@@ -301,5 +308,73 @@ func TestWebSidebarAPI(t *testing.T) {
 		if body := readAll(resp); !strings.Contains(body, want) {
 			t.Errorf("%s = %s", path, body)
 		}
+	}
+}
+
+func TestWebFiles(t *testing.T) {
+	w, srv, c := webServer(t)
+	var asked []string
+	w.ReadFile = func(profile, path string) ([]byte, error) {
+		asked = append(asked, profile+":"+path)
+		if profile == "code" && path == "graphics/a b.html" {
+			return []byte("<h1>hi</h1>"), nil
+		}
+		if profile == "code" && path == "out/data.bin" {
+			return []byte{1, 2}, nil
+		}
+		return nil, errors.New("no")
+	}
+	u := srv.URL + FileURL("code", "graphics/a b.html")
+	if !strings.HasSuffix(u, "/files/code/graphics/a%20b.html") {
+		t.Errorf("FileURL = %q", u)
+	}
+
+	// Not logged in: refused before anything is read.
+	resp, _ := c.Get(u)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusUnauthorized || len(asked) != 0 {
+		t.Fatalf("logged out: %d, read %v", resp.StatusCode, asked)
+	}
+
+	login(t, srv, c, "s3cret-token")
+	resp, _ = c.Get(u)
+	body := readAll(resp)
+	csp := resp.Header.Get("Content-Security-Policy")
+	if resp.StatusCode != 200 || strings.TrimSpace(body) != "<h1>hi</h1>" || !strings.HasPrefix(resp.Header.Get("Content-Type"), "text/html") {
+		t.Errorf("html: %d %q %q", resp.StatusCode, resp.Header.Get("Content-Type"), body)
+	}
+	// The file is shown sandboxed: no scripts, no same origin, so it can't use the session.
+	if !strings.HasPrefix(csp, "sandbox;") || strings.Contains(csp, "allow-") || strings.Contains(csp, "script-src") {
+		t.Errorf("file CSP = %q", csp)
+	}
+	if resp.Header.Get("X-Content-Type-Options") != "nosniff" {
+		t.Error("nosniff missing on a served file")
+	}
+
+	resp, _ = c.Get(u + "?download=1")
+	resp.Body.Close()
+	if !strings.HasPrefix(resp.Header.Get("Content-Disposition"), "attachment") {
+		t.Errorf("download: %q", resp.Header.Get("Content-Disposition"))
+	}
+	resp, _ = c.Get(srv.URL + FileURL("code", "out/data.bin"))
+	resp.Body.Close()
+	if resp.Header.Get("Content-Type") != "application/octet-stream" || !strings.HasPrefix(resp.Header.Get("Content-Disposition"), "attachment") {
+		t.Errorf("unknown type served inline: %q %q", resp.Header.Get("Content-Type"), resp.Header.Get("Content-Disposition"))
+	}
+	for _, p := range []string{"/files/code/missing.html", "/files/sonnet/graphics/a%20b.html", "/files/code/../secrets.toml"} {
+		resp, _ = c.Get(srv.URL + p)
+		resp.Body.Close()
+		if resp.StatusCode == 200 {
+			t.Errorf("%s served", p)
+		}
+	}
+}
+
+func TestWebFileEvent(t *testing.T) {
+	w := NewWeb("127.0.0.1:0", "t")
+	w.FileSaved(WebChat, "code", "graphics/x.html")
+	e := w.history[len(w.history)-1]
+	if e.Type != "file" || e.Profile != "code" || e.Text != "graphics/x.html" || e.URL != "/files/code/graphics/x.html" {
+		t.Errorf("event = %+v", e)
 	}
 }

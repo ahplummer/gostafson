@@ -396,3 +396,31 @@ func TestTurnWithAddsUp(t *testing.T) {
 		t.Error("read_file replaced by an added tool")
 	}
 }
+
+func TestReadFileForOwner(t *testing.T) {
+	g, root, _ := fixture(t)
+	must(t, os.MkdirAll(filepath.Join(root, ".git"), 0o755))
+	must(t, os.WriteFile(filepath.Join(root, ".git", "config"), []byte("token"), 0o644))
+	must(t, os.WriteFile(filepath.Join(root, ".env"), []byte("KEY=x"), 0o644))
+	must(t, os.WriteFile(filepath.Join(root, "big.txt"), make([]byte, 100), 0o644))
+
+	if b, err := g.ReadFile("a.txt", 1<<20); err != nil || string(b) != "inside file" {
+		t.Errorf("ReadFile(a.txt) = %q, %v", b, err)
+	}
+	if b, err := g.ReadFile("inside", 1<<20); err != nil || string(b) != "inside file" {
+		t.Errorf("ReadFile(inside) = %q, %v", b, err)
+	}
+	for _, p := range []string{"link-file", "link-abs", "link-dir/x", "../outside/secret.txt", "/etc/hosts",
+		".", "", "link-dir", ".git/config", ".env", "missing.txt"} {
+		if b, err := g.ReadFile(p, 1<<20); err == nil || strings.Contains(string(b), secret) {
+			t.Errorf("ReadFile(%q) = %q, %v; want refused", p, b, err)
+		}
+	}
+	if _, err := g.ReadFile("big.txt", 10); err == nil {
+		t.Error("ReadFile over the limit succeeded")
+	}
+	empty, _ := New("chat", nil, "", nil)
+	if _, err := empty.ReadFile("a.txt", 10); err == nil {
+		t.Error("ReadFile on a profile without a root succeeded")
+	}
+}

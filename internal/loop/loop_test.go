@@ -183,3 +183,22 @@ func TestReplyListsSources(t *testing.T) {
 		t.Errorf("web search profile's system prompt has no date: %q", sys)
 	}
 }
+
+func TestProgress(t *testing.T) {
+	f := &fakeChat{replies: []client.Reply{toolCall("echo", `{"a":1}`), text("done")}}
+	var got []Step
+	_, err := Run(context.Background(), f, &echoTools{}, Turn{Profile: profile(false), Input: "go", MaxSteps: 8,
+		Progress: func(s Step) { got = append(got, s) }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []Step{{Call: 1}, {Call: 1, Tool: "echo", Args: `{"a":1}`}, {Call: 1, Tool: "echo", Args: `{"a":1}`, Done: true}, {Call: 2}}
+	if len(got) != len(want) {
+		t.Fatalf("progress = %+v, want %+v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Errorf("progress[%d] = %+v, want %+v", i, got[i], want[i])
+		}
+	}
+}

@@ -17,8 +17,11 @@ package guard
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 	"time"
@@ -100,6 +103,41 @@ func (g *Guard) Root() string {
 		return ""
 	}
 	return g.root.Name()
+}
+
+// ErrNotFound means ReadFile has nothing to serve at that path.
+var ErrNotFound = errors.New("no such file")
+
+// ReadFile reads a file under the root for the owner, not the model: the web
+// page's download links (PRD D46). It goes through the os.Root like every
+// tool, refuses paths outside it, directories, and names starting with "."
+// (.git, .env), and reads at most max bytes.
+func (g *Guard) ReadFile(path string, max int64) ([]byte, error) {
+	if g.root == nil {
+		return nil, ErrNotFound
+	}
+	rel, err := tools.Rel(path)
+	if err != nil || rel == "." {
+		return nil, ErrNotFound
+	}
+	for _, part := range strings.Split(filepath.ToSlash(rel), "/") {
+		if strings.HasPrefix(part, ".") {
+			return nil, ErrNotFound
+		}
+	}
+	f, err := g.root.Open(rel)
+	if err != nil {
+		return nil, ErrNotFound
+	}
+	defer f.Close()
+	st, err := f.Stat()
+	if err != nil || !st.Mode().IsRegular() {
+		return nil, ErrNotFound
+	}
+	if st.Size() > max {
+		return nil, fmt.Errorf("%s is %d bytes; the limit is %d", rel, st.Size(), max)
+	}
+	return io.ReadAll(io.LimitReader(f, max))
 }
 
 // Approver asks the owner a yes/no question. *approve.Gate implements it.

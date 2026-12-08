@@ -13,8 +13,11 @@ import (
 	"fmt"
 	"io/fs"
 	"log/slog"
+	"mime"
 	"net"
 	"net/http"
+	"net/url"
+	pathpkg "path"
 	"strings"
 	"sync"
 	"syscall"
@@ -44,6 +47,9 @@ type Web struct {
 	// State, set by main, is the chat's profile, project and tags, for
 	// `gostafson remote`'s prompt and completion.
 	State func(ctx context.Context) (State, error)
+	// ReadFile, set by main, reads a file under a profile's root for a
+	// download link (PRD D46). An error means 404.
+	ReadFile func(profile, path string) ([]byte, error)
 
 	addr    string
 	token   string
@@ -60,14 +66,34 @@ type Web struct {
 }
 
 type webEvent struct {
-	Type   string    `json:"type"` // user | reply | busy | idle | ask | answered
-	Text   string    `json:"text,omitempty"`
-	Images int       `json:"images,omitempty"` // images sent with a user message (the data isn't kept)
-	Files  []string  `json:"files,omitempty"`  // names of documents sent with it
-	Time   time.Time `json:"time"`
+	Type   string   `json:"type"` // user | reply | busy | progress | file | idle | ask | answered
+	Text   string   `json:"text,omitempty"`
+	Images int      `json:"images,omitempty"` // images sent with a user message (the data isn't kept)
+	Files  []string `json:"files,omitempty"`  // names of documents sent with it
+	// The ready event: a hash of the page's files. A page open across a
+	// deploy that changed them reloads itself.
+	Page string `json:"page,omitempty"`
+	// A file event: the link's profile and path (in Text), and its URL.
+	Profile string    `json:"profile,omitempty"`
+	URL     string    `json:"url,omitempty"`
+	Time    time.Time `json:"time"`
 }
 
 const maxHistory = 200
+
+// pageHash identifies this build's page files (index.html, app.js, ...).
+var pageHash = func() string {
+	h := sha256.New()
+	fs.WalkDir(webFiles, "webpage", func(p string, d fs.DirEntry, err error) error {
+		if err == nil && !d.IsDir() {
+			b, _ := webFiles.ReadFile(p)
+			fmt.Fprintf(h, "%s %d\n", p, len(b))
+			h.Write(b)
+		}
+		return nil
+	})
+	return hex.EncodeToString(h.Sum(nil))[:16]
+}()
 
 // NewWeb returns a web transport for addr, using token for login.
 func NewWeb(addr, token string) *Web {
@@ -161,6 +187,7 @@ func (w *Web) Handler() http.Handler {
 	mux.Handle("GET /app.css", files)
 	mux.HandleFunc("GET /api/events", w.requireAuth(w.events))
 	mux.HandleFunc("POST /api/send", w.requireAuth(w.send))
+	mux.HandleFunc("GET /files/{profile}/{path...}", w.requireAuth(w.file))
 	mux.HandleFunc("GET /api/chats", w.requireAuth(func(rw http.ResponseWriter, r *http.Request) {
 		w.serveJSON(rw, r, func(ctx context.Context) (any, error) {
 			if w.Conversations == nil {
@@ -267,7 +294,7 @@ func (w *Web) events(rw http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	write(webEvent{Type: "ready", Time: time.Now()})
+	write(webEvent{Type: "ready", Time: time.Now(), Page: pageHash})
 	keepalive := time.NewTicker(25 * time.Second)
 	defer keepalive.Stop()
 	for {
@@ -382,6 +409,73 @@ func (w *Web) Busy(string) func() {
 	return func() { w.publish(webEvent{Type: "idle"}) }
 }
 
+// Progress implements Progresser: the page shows the line under the
+// spinner while the turn runs.
+func (w *Web) Progress(_ string, text string) {
+	w.publish(webEvent{Type: "progress", Text: text})
+}
+
+// FileSaved implements Filer: the page shows a link to the file.
+func (w *Web) FileSaved(_ string, profile, path string) {
+	w.publish(webEvent{Type: "file", Profile: profile, Text: path, URL: FileURL(profile, path)})
+}
+
+// FileURL is the page's link to a file under a profile's root.
+func FileURL(profile, path string) string {
+	parts := strings.Split(path, "/")
+	for i, p := range parts {
+		parts[i] = url.PathEscape(p)
+	}
+	return "/files/" + url.PathEscape(profile) + "/" + strings.Join(parts, "/")
+}
+
+// maxFile is the largest file a download link serves.
+const maxFile = 32 << 20
+
+// inline lists the file types the browser may show itself; anything else is
+// a download. Scripts and stylesheets show as text.
+var inline = map[string]string{
+	".html": "text/html; charset=utf-8", ".htm": "text/html; charset=utf-8",
+	".svg": "image/svg+xml", ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
+	".gif": "image/gif", ".webp": "image/webp",
+	".txt": "text/plain; charset=utf-8", ".md": "text/plain; charset=utf-8", ".csv": "text/plain; charset=utf-8",
+	".json": "text/plain; charset=utf-8", ".js": "text/plain; charset=utf-8", ".css": "text/plain; charset=utf-8",
+	".toml": "text/plain; charset=utf-8", ".yaml": "text/plain; charset=utf-8", ".yml": "text/plain; charset=utf-8",
+}
+
+// fileCSP is the policy for a served file. A file the model wrote is not
+// trusted: "sandbox" without allow-same-origin gives it an opaque origin, so
+// it can't read the session cookie or call the API, and without
+// allow-scripts nothing in it runs. Inline styles, images and the web fonts
+// the infographic skill uses are allowed.
+const fileCSP = "sandbox; default-src 'none'; style-src 'unsafe-inline' https://fonts.googleapis.com; " +
+	"font-src https://fonts.gstatic.com; img-src data: blob:; frame-ancestors 'none'"
+
+// file serves a file under a profile's root for a download link (PRD D46).
+func (w *Web) file(rw http.ResponseWriter, r *http.Request) {
+	profile, p := r.PathValue("profile"), r.PathValue("path")
+	if w.ReadFile == nil {
+		http.NotFound(rw, r)
+		return
+	}
+	data, err := w.ReadFile(profile, p)
+	if err != nil {
+		http.NotFound(rw, r)
+		return
+	}
+	name := pathpkg.Base(p)
+	h := rw.Header()
+	h.Set("Content-Security-Policy", fileCSP)
+	if ct, ok := inline[strings.ToLower(pathpkg.Ext(name))]; ok && r.URL.Query().Get("download") == "" {
+		h.Set("Content-Type", ct)
+		h.Set("Content-Disposition", mime.FormatMediaType("inline", map[string]string{"filename": name}))
+	} else {
+		h.Set("Content-Type", "application/octet-stream")
+		h.Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": name}))
+	}
+	rw.Write(data)
+}
+
 // Ask implements Asker: the page shows the question with yes/no buttons; the
 // next message from the page is the answer.
 func (w *Web) Ask(ctx context.Context, chatID, question string) (string, error) {
@@ -436,9 +530,17 @@ type ConversationInfo struct {
 // HistoryMessage is one message of the current conversation, for drawing
 // the page.
 type HistoryMessage struct {
-	Role   string `json:"role"` // user | assistant
-	Text   string `json:"text"`
-	Images int    `json:"images,omitempty"`
+	Role   string      `json:"role"` // user | assistant
+	Text   string      `json:"text"`
+	Images int         `json:"images,omitempty"`
+	Files  []SavedFile `json:"files,omitempty"` // files the turn saved, drawn before an assistant reply (PRD D46)
+}
+
+// SavedFile is a file a turn wrote, with its download link.
+type SavedFile struct {
+	Profile string `json:"profile"`
+	Path    string `json:"path"`
+	URL     string `json:"url"`
 }
 
 func (w *Web) serveJSON(rw http.ResponseWriter, r *http.Request, get func(context.Context) (any, error)) {
@@ -452,12 +554,13 @@ func (w *Web) serveJSON(rw http.ResponseWriter, r *http.Request, get func(contex
 }
 
 // pendingState is what a page that connects needs from the event history:
-// an approval question still open, and whether a turn is running. The
+// an approval question still open, whether a turn is running and its
+// latest progress line. The
 // messages themselves come from the saved conversation (/api/history), so
 // they are drawn once, from one place (PRD D38).
 func pendingState(events []webEvent) []webEvent {
 	var out []webEvent
-	var ask, busy *webEvent
+	var ask, busy, progress *webEvent
 	for i := range events {
 		switch e := &events[i]; e.Type {
 		case "ask":
@@ -465,13 +568,18 @@ func pendingState(events []webEvent) []webEvent {
 		case "answered":
 			ask = nil
 		case "busy":
-			busy = e
+			busy, progress = e, nil
+		case "progress":
+			progress = e
 		case "idle":
-			busy = nil
+			busy, progress = nil, nil
 		}
 	}
 	if busy != nil {
 		out = append(out, *busy)
+		if progress != nil {
+			out = append(out, *progress)
+		}
 	}
 	if ask != nil {
 		out = append(out, *ask)

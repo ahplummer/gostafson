@@ -41,6 +41,16 @@ type (
 	Indicator interface {
 		Busy(chatID string) (done func())
 	}
+	// Progresser shows a line of progress while a turn runs ("writing
+	// graphics/x.html"). The line is not part of the reply or the history.
+	Progresser interface {
+		Progress(chatID, text string)
+	}
+	// Filer offers a link to a file a turn saved: profile is whose root it
+	// is in, path is relative to that root.
+	Filer interface {
+		FileSaved(chatID, profile, path string)
+	}
 	// Sequential transports want each message handled before Receive is
 	// called again (the CLI: the next line may be an approval answer).
 	Sequential interface {

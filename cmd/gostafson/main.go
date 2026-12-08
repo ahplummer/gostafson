@@ -160,6 +160,7 @@ func run(configPath string, showReasoning bool, logger *slog.Logger) error {
 		web.Conversations = a.webConversations
 		web.History = a.webHistory
 		web.State = a.webState
+		web.ReadFile = a.readFile
 		if err := web.Start(ctx, logger); err != nil {
 			return err
 		}
@@ -401,6 +402,16 @@ func (a *app) handle(ctx context.Context, tr transport.Transport, msg transport.
 		tools = tools.With(proj.Tools())
 	}
 	tools = tools.With(skills.Tools(usable))
+	pr, _ := tr.(transport.Progresser)
+	filer, _ := tr.(transport.Filer)
+	progress := func(s loop.Step) {
+		if line := progressLine(s); line != "" && pr != nil {
+			pr.Progress(msg.ChatID, line)
+		}
+		if p := savedFile(s); p != "" && filer != nil && a.guards[route.Profile].Root() != "" {
+			filer.FileSaved(msg.ChatID, route.Profile, p)
+		}
+	}
 	start := time.Now()
 	res, err := loop.Run(turnCtx, a.clients[route.Profile], tools, loop.Turn{
 		Profile:   runProfile,
@@ -410,6 +421,7 @@ func (a *app) handle(ctx context.Context, tr transport.Transport, msg transport.
 		Images:    ims,
 		ImageRefs: refs,
 		MaxSteps:  a.cfg.Loop.MaxSteps,
+		Progress:  progress,
 	})
 	elapsed := time.Since(start)
 

@@ -7,6 +7,7 @@ import (
 
 	"github.com/ahplummer/gostafson/internal/client"
 	"github.com/ahplummer/gostafson/internal/sessions"
+	"github.com/ahplummer/gostafson/internal/transport"
 )
 
 // A turn that used tools: the title must come from the question and the
@@ -55,5 +56,37 @@ func TestProjectToolResults(t *testing.T) {
 	a := &app{store: store}
 	if n := a.projectToolResults(ctx, c.ID); n != 2 {
 		t.Errorf("project tool results = %d, want 2", n)
+	}
+}
+
+func TestHistoryKeepsSavedFiles(t *testing.T) {
+	call := func(id, name, args string) client.ToolCall {
+		return client.ToolCall{ID: id, Type: "function", Function: client.FunctionCall{Name: name, Arguments: args}}
+	}
+	msgs := []client.Message{
+		{Role: "user", Content: "make a diagram"},
+		{Role: "assistant", Profile: "sonnet", ToolCalls: []client.ToolCall{
+			call("1", "skill_read", `{"name":"infographic","file":"template.html"}`),
+			call("2", "write_file", `{"path":"graphics/a.html","content":"x"}`),
+			call("3", "write_file", `{"path":"graphics/b.html","content":"x"}`)}},
+		{Role: "tool", ToolCallID: "1", Content: "<html>"},
+		{Role: "tool", ToolCallID: "2", Content: "wrote 1 bytes"},
+		{Role: "tool", ToolCallID: "3", Content: "error: The user said no to this."},
+		{Role: "assistant", Profile: "sonnet", Content: "saved graphics/a.html"},
+		{Role: "user", Content: "and in chat?"},
+		{Role: "assistant", Profile: "default", ToolCalls: []client.ToolCall{call("4", "write_file", `{"path":"c.html"}`)}},
+		{Role: "tool", ToolCallID: "4", Content: "wrote"},
+		{Role: "assistant", Profile: "default", Content: "done"},
+	}
+	out := historyMessages(msgs, func(p string) bool { return p == "sonnet" })
+	if len(out) != 4 {
+		t.Fatalf("got %d messages: %+v", len(out), out)
+	}
+	want := []transport.SavedFile{{Profile: "sonnet", Path: "graphics/a.html", URL: "/files/sonnet/graphics/a.html"}}
+	if len(out[1].Files) != 1 || out[1].Files[0] != want[0] {
+		t.Errorf("files = %+v, want %+v (refused write and other files left out)", out[1].Files, want)
+	}
+	if len(out[3].Files) != 0 {
+		t.Errorf("a profile without a root got links: %+v", out[3].Files)
 	}
 }

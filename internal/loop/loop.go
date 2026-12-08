@@ -35,6 +35,19 @@ type Turn struct {
 	Images    []media.Image    // images sent with it
 	ImageRefs []string         // their names in the media store, saved in history
 	MaxSteps  int
+	// Progress, if set, is called as the turn goes: before each model call,
+	// and before and after each tool call, so a transport can show what's
+	// happening.
+	Progress func(Step)
+}
+
+// Step is one point of progress in a turn.
+type Step struct {
+	Call int    // model call number, from 1
+	Tool string // set when a tool call is about to run
+	Args string // that tool call's raw arguments
+	Done bool   // the tool call has run
+	Err  error  // its error, when Done
 }
 
 // Result is the outcome of one turn.
@@ -85,6 +98,9 @@ func Run(ctx context.Context, c Chatter, tools Tools, t Turn) (Result, error) {
 
 	for res.Steps < t.MaxSteps {
 		req.Messages = msgs
+		if t.Progress != nil {
+			t.Progress(Step{Call: res.Steps + 1})
+		}
 		reply, err := c.Chat(ctx, req)
 		res.Steps++
 		if err != nil {
@@ -111,7 +127,13 @@ func Run(ctx context.Context, c Chatter, tools Tools, t Turn) (Result, error) {
 			return res, fmt.Errorf("model asked for tool %q but this profile has no tools", msg.ToolCalls[0].Function.Name)
 		}
 		for _, call := range msg.ToolCalls {
+			if t.Progress != nil {
+				t.Progress(Step{Call: res.Steps, Tool: call.Function.Name, Args: call.Function.Arguments})
+			}
 			out, err := tools.Call(ctx, call.Function.Name, call.Function.Arguments)
+			if t.Progress != nil {
+				t.Progress(Step{Call: res.Steps, Tool: call.Function.Name, Args: call.Function.Arguments, Done: true, Err: err})
+			}
 			if err != nil {
 				// Tool errors go back to the model so it can correct itself.
 				out = "error: " + err.Error()

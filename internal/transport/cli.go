@@ -219,6 +219,18 @@ func (c *CLI) Busy(_ string) (done func()) {
 	}
 }
 
+// Progress implements Progresser: a gray line above the spinner. Without
+// color it does nothing, so piped output holds only replies.
+func (c *CLI) Progress(_ string, text string) {
+	if !c.Color {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	// The spinner redraws on its own line at its next tick.
+	fmt.Fprintf(c.out, "\r\033[K%s· %s%s\r\n", gray, text, reset)
+}
+
 // Ask prints a question and waits for the next line, for approval prompts.
 // It works because the CLI handles one message at a time: while a turn runs,
 // Receive isn't reading, so the next line is the answer. When ctx ends first

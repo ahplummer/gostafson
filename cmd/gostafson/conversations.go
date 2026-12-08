@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/ahplummer/gostafson/internal/client"
+	"github.com/ahplummer/gostafson/internal/loop"
 	"github.com/ahplummer/gostafson/internal/projects"
 	"github.com/ahplummer/gostafson/internal/sessions"
 	"github.com/ahplummer/gostafson/internal/transport"
@@ -514,14 +515,40 @@ func (a *app) webHistory(ctx context.Context) ([]transport.HistoryMessage, error
 	if err != nil {
 		return nil, err
 	}
+	return historyMessages(msgs, func(profile string) bool {
+		g, ok := a.guards[profile]
+		return ok && g.Root() != ""
+	}), nil
+}
+
+// historyMessages turns saved messages into what the page draws. Files saved
+// by a successful write_file go with the turn's reply, so their download
+// links come back when the page redraws (PRD D46).
+func historyMessages(msgs []client.Message, hasRoot func(profile string) bool) []transport.HistoryMessage {
 	out := []transport.HistoryMessage{}
+	writes := map[string]transport.SavedFile{} // tool call ID -> file, until its result
+	var saved []transport.SavedFile
 	for _, m := range msgs {
 		switch {
 		case m.Role == "user":
+			saved = nil
 			out = append(out, transport.HistoryMessage{Role: "user", Text: m.Content, Images: len(m.ImageRefs)})
+		case m.Role == "assistant" && len(m.ToolCalls) > 0:
+			for _, c := range m.ToolCalls {
+				s := loop.Step{Tool: c.Function.Name, Args: c.Function.Arguments, Done: true}
+				if p := savedFile(s); p != "" && hasRoot(m.Profile) {
+					writes[c.ID] = transport.SavedFile{Profile: m.Profile, Path: p, URL: transport.FileURL(m.Profile, p)}
+				}
+			}
+		case m.Role == "tool":
+			if f, ok := writes[m.ToolCallID]; ok && !strings.HasPrefix(m.Content, "error:") {
+				saved = append(saved, f)
+			}
+			delete(writes, m.ToolCallID)
 		case m.Role == "assistant" && strings.TrimSpace(m.Content) != "":
-			out = append(out, transport.HistoryMessage{Role: "assistant", Text: m.Content})
+			out = append(out, transport.HistoryMessage{Role: "assistant", Text: m.Content, Files: saved})
+			saved = nil
 		}
 	}
-	return out, nil
+	return out
 }

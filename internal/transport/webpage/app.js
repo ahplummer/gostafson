@@ -137,6 +137,19 @@ function add(cls, content, html) {
   log.scrollTop = log.scrollHeight;
 }
 
+// A file the turn saved (PRD D46): open it (shown sandboxed) or download it.
+function addFile(e) {
+  const div = document.createElement("div");
+  div.className = "msg file";
+  const open = document.createElement("a");
+  open.href = e.url; open.target = "_blank"; open.rel = "noopener"; open.textContent = e.text;
+  const dl = document.createElement("a");
+  dl.href = e.url + "?download=1"; dl.textContent = "download";
+  div.append("saved ", open, " · ", dl, " · @" + e.profile);
+  log.appendChild(div);
+  log.scrollTop = log.scrollHeight;
+}
+
 let spinTimer = null;
 function startSpin() {
   stopSpin();
@@ -161,9 +174,14 @@ function stopSpin() {
 }
 
 let busy = false, asking = false, question = "";
+let page = null; // the page files' hash from the first ready event
 function handle(e) {
   switch (e.type) {
-    case "ready": conn.textContent = "connected"; conn.className = "ok"; break;
+    case "ready":
+      // The service was redeployed with a different page: load it.
+      if (page && e.page && e.page !== page) { location.reload(); return; }
+      page = e.page || page;
+      conn.textContent = "connected"; conn.className = "ok"; break;
     case "user": addUser(e); break;
     case "reply":
       addReply(e.text);
@@ -171,6 +189,8 @@ function handle(e) {
       loadChats();
       break;
     case "busy": busy = true; if (!asking) startSpin(); break;
+    case "progress": add("progress", e.text); break;
+    case "file": addFile(e); break;
     case "idle": busy = false; stopSpin(); break;
     case "ask":
       asking = true; stopSpin(); question = e.text;
@@ -279,7 +299,10 @@ async function loadHistory() {
   log.textContent = "";
   for (const m of msgs) {
     if (m.role === "user") addUser({ text: m.text, images: m.images });
-    else addReply(m.text);
+    else {
+      for (const f of m.files || []) addFile({ profile: f.profile, text: f.path, url: f.url });
+      addReply(m.text);
+    }
   }
 }
 

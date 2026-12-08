@@ -76,7 +76,7 @@ func (a *app) dispatch(ctx context.Context, tr transport.Transport, msg transpor
 // process handles one message and sends the reply on the transport it came from.
 func (a *app) process(ctx context.Context, tr transport.Transport, msg transport.Message) {
 	done := func() {}
-	if ind, ok := tr.(transport.Indicator); ok && !strings.HasPrefix(strings.TrimSpace(msg.Text), "/") {
+	if ind, ok := tr.(transport.Indicator); ok && runsTurn(msg.Text) {
 		done = ind.Busy(msg.ChatID)
 	}
 	reply := a.handle(ctx, tr, msg)
@@ -84,4 +84,21 @@ func (a *app) process(ctx context.Context, tr transport.Transport, msg transport
 	if err := tr.Send(ctx, msg.ChatID, reply); err != nil {
 		a.log.Error("send failed", "transport", tr.Name(), "chat", msg.ChatID, "err", err)
 	}
+}
+
+// runsTurn reports whether a message goes to a model, so the transport shows
+// a spinner: anything but a bare command. "/skill NAME request" and
+// "/new request" (or /reset) are commands followed by a turn.
+func runsTurn(text string) bool {
+	f := strings.Fields(text)
+	if len(f) == 0 || !strings.HasPrefix(f[0], "/") {
+		return true
+	}
+	switch f[0] {
+	case "/skill":
+		return len(f) > 1
+	case "/new", "/reset":
+		return len(f) > 1
+	}
+	return false
 }

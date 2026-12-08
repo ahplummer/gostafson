@@ -102,8 +102,9 @@ type remoteClient struct {
 }
 
 type remoteEvent struct {
-	Type string `json:"type"` // user | reply | busy | idle | ask | answered | ready
+	Type string `json:"type"` // user | reply | busy | progress | file | idle | ask | answered | ready
 	Text string `json:"text"`
+	URL  string `json:"url"` // a file event's link, from the site root
 }
 
 // dialRemote logs in with the token; the session cookie stays in the jar.
@@ -203,8 +204,8 @@ func drain(ch <-chan remoteEvent) {
 	}
 }
 
-// await shows the turn's progress until its reply: the spinner while it runs,
-// and approval questions, answered here.
+// await shows the turn's progress until its reply: the spinner and progress
+// lines while it runs, and approval questions, answered here.
 func (r *remoteClient) await(ctx context.Context, cli *transport.CLI, events <-chan remoteEvent) error {
 	stopSpin := func() {}
 	defer func() { stopSpin() }()
@@ -221,6 +222,10 @@ func (r *remoteClient) await(ctx context.Context, cli *transport.CLI, events <-c
 		case "busy":
 			stopSpin()
 			stopSpin = cli.Busy("")
+		case "progress":
+			cli.Progress("", e.Text)
+		case "file": // opens in a browser logged in to the web page
+			cli.Progress("", "saved "+e.Text+": "+r.base+e.URL)
 		case "idle":
 			stopSpin()
 			stopSpin = func() {}
