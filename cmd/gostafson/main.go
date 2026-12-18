@@ -117,6 +117,9 @@ func run(configPath string, showReasoning bool, logger *slog.Logger) error {
 		if err != nil {
 			return err
 		}
+		if p.ApproveEdits != nil && !*p.ApproveEdits {
+			g.NoEditApproval()
+		}
 		defer g.Close()
 		guards[name] = g
 	}

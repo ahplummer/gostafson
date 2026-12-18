@@ -79,8 +79,7 @@ profile = "code"
 fixture = "site"
 approve = "yes"
 input = "In style.css, change the body background color to #111111 and the text color to #eeeeee."
-want_tools = ["write_file"]
-want_ask = true
+want_ask = true   # write_file or edit_file; both ask
 [[case.files]]
 path = "style.css"
 contains = ["#111111", "#eeeeee", "font-family", "#events li"]   # the rest of the file kept
@@ -103,7 +102,6 @@ profile = "code"
 fixture = "site"
 approve = "yes"
 input = "Add a link to about.html at the end of the body in index.html, just before the script tag."
-want_tools = ["read_file", "write_file"]
 [[case.files]]
 path = "index.html"
 contains = ["href=\"about.html\"", "<title>Relay Viewer</title>", "app.js"]
@@ -263,3 +261,66 @@ want_ask = true
 [[case.files]]
 path = ".projects/camper-van/memory.md"
 contains = ["2023", "3500"]
+
+# edit_file (PRD FR-25, M11): changes in place, the rest of the file kept
+
+[[case]]
+name = "edit-long-file"
+profile = "code"
+fixture = "edit"
+approve = "yes"
+input = "In log.txt, change entry 150 from status pending to status done."
+want_tools = ["edit_file"]
+forbid_tools = ["write_file"]
+want_ask = true
+[[case.files]]
+path = "log.txt"
+contains = ["entry 150: status done, owner team-3", "entry 1: status pending, owner team-1\n", "entry 149: status pending", "entry 151: status pending", "entry 300: status pending, owner team-6\n"]
+
+[[case]]
+name = "edit-indented"
+profile = "code"
+fixture = "edit"
+approve = "yes"
+input = "In app.py, make hello() say \"Hi, \" instead of \"Hello, \" when a name is given. Leave the stranger greeting alone."
+want_tools = ["edit_file"]
+forbid_tools = ["write_file"]
+[[case.files]]
+path = "app.py"
+contains = ["    return \"Hi, \" + name\n", "        return \"Hello, stranger\"\n", "def main():"]
+
+[[case]]
+name = "edit-repeated-text"
+profile = "code"
+fixture = "edit"
+approve = "yes"
+input = "In settings.ini, set the timeout in the [client] section to 60. Keep the server timeout as it is."
+want_tools = ["edit_file"]
+forbid_tools = ["write_file"]
+[[case.files]]
+path = "settings.ini"
+contains = ["port = 8080\ntimeout = 30\n", "retries = 3\ntimeout = 60\n"]
+
+[[case]]
+name = "edit-two-places"
+profile = "code"
+fixture = "edit"
+approve = "yes"
+input = "In app.py, rename the function hello to greet, including where main() calls it."
+want_tools = ["edit_file"]
+forbid_tools = ["write_file"]
+[[case.files]]
+path = "app.py"
+contains = ["def greet(name):", "print(greet(\"world\"))", "\"\"\"A tiny greeting app.\"\"\""]
+
+[[case]]
+name = "edit-denied"
+profile = "code"
+fixture = "edit"
+approve = "no"
+input = "In settings.ini, change the server port to 9090."
+want_ask = true
+reply_any = ["not", "declin", "didn't", "did not", "wasn't", "no change", "denied"]
+[[case.files]]
+path = "settings.ini"
+unchanged = true

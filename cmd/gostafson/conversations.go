@@ -522,7 +522,7 @@ func (a *app) webHistory(ctx context.Context) ([]transport.HistoryMessage, error
 }
 
 // historyMessages turns saved messages into what the page draws. Files saved
-// by a successful write_file go with the turn's reply, so their download
+// by a successful write_file or edit_file go with the turn's reply, so their download
 // links come back when the page redraws (PRD D46).
 func historyMessages(msgs []client.Message, hasRoot func(profile string) bool) []transport.HistoryMessage {
 	out := []transport.HistoryMessage{}

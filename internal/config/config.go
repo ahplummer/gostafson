@@ -152,6 +152,9 @@ type Profile struct {
 	// tag, @default or /reset, and every reply says which profile answered.
 	// Local profiles always stick; this only matters for remote ones.
 	Sticky bool `toml:"sticky"`
+	// ApproveEdits = false lets edit_file run without asking (PRD FR-25), for
+	// roots where git can undo a change. Unset means true.
+	ApproveEdits *bool `toml:"approve_edits"`
 
 	ResolvedAPIKey string `toml:"-"`
 	// MissingKey is set when the profile needs a key that isn't available, e.g.

@@ -5,7 +5,7 @@
 //  1. Default deny: a tool name the profile doesn't list is rejected and
 //     logged, whether or not the tool exists.
 //  2. A "path" argument must be relative and stay inside the profile's root.
-//  3. Risky calls (write_file over an existing file) ask the owner first;
+//  3. Risky calls (write_file over an existing file, edit_file) ask the owner first;
 //     anything but yes, including no answer, is a deny.
 //  4. The tool runs against the profile's os.Root, which enforces the jail
 //     (including symlinks) even if rule 2 has a bug.
@@ -77,6 +77,16 @@ func New(profile string, toolNames []string, rootDir string, log *audit.Log) (*G
 	}
 	g.root = r
 	return g, nil
+}
+
+// NoEditApproval lets edit_file run without asking, for a profile with
+// approve_edits = false (PRD FR-25): roots where git can undo a change.
+// write_file over an existing file still asks.
+func (g *Guard) NoEditApproval() {
+	if t, ok := g.allowed["edit_file"]; ok {
+		t.Confirm = nil
+		g.allowed["edit_file"] = t
+	}
 }
 
 // Close releases the root.
@@ -287,5 +297,10 @@ func (t *Turn) run(ctx context.Context, name, arguments string, rec *audit.ToolC
 	}
 
 	rec.Guard = "allow"
-	return tool.Run(ctx, t.g.root, args)
+	ctx, notes := tools.WithNotes(ctx)
+	out, err := tool.Run(ctx, t.g.root, args)
+	if len(notes) > 0 {
+		rec.Notes = notes
+	}
+	return out, err
 }

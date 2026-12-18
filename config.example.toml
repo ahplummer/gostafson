@@ -18,7 +18,7 @@ max_messages = 40          # history messages sent with each turn
 path = "var/audit.jsonl"   # one JSON line per turn and per tool call; contains prompts (mode 0600)
 
 [approval]
-timeout = "60s"            # risky tool calls (write_file over an existing file) ask y/N; no answer means no
+timeout = "60s"            # risky tool calls (write_file over an existing file, edit_file) ask y/N; no answer means no
 
 # --- Transports. Any combination can run at once; each chat keeps its own history.
 
@@ -56,7 +56,9 @@ turn_timeout = "120s"
 # by `make models`. Ollama's /v1 API can't set the context size per request and
 # defaults to 4096 tokens, which tool results overflow.
 #
-# tools: list_dir, read_file, write_file, search_files. Empty means chat only.
+# tools: list_dir, read_file, write_file, edit_file, search_files, run. Empty
+# means chat only. edit_file asks before every edit; approve_edits = false
+# skips that for the profile (roots where git can undo a change).
 # root: the only directory the tools can touch (enforced with os.Root).
 # A profile whose base_url isn't localhost gets no file tools unless
 # allow_remote_file_tools = true.
@@ -80,7 +82,7 @@ base_url = "http://localhost:11434/v1"
 model = "gostafson-qwen3.5-9b"   # until the M5 evals pick a coding model
 think_toggle = true
 temperature = 0.2
-tools = ["list_dir", "read_file", "write_file", "search_files", "run"]
+tools = ["list_dir", "read_file", "write_file", "edit_file", "search_files", "run"]
 root = "var/work/code"   # host: "/Users/agent/work/napps"
 system_prompt = """
 You are a web developer working on small static and Nostr web apps.

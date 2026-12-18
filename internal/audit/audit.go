@@ -67,6 +67,9 @@ type ToolCall struct {
 	ResultBytes  int             `json:"result_bytes"`
 	DurationMS   int64           `json:"duration_ms"`
 	Error        string          `json:"error,omitempty"`
+	// Notes holds details a tool reports about a call that ran, such as
+	// edit_file's match count and file hashes before and after.
+	Notes map[string]string `json:"notes,omitempty"`
 }
 
 // Log is an append-only JSONL file. A nil *Log discards records.

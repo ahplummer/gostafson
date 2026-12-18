@@ -45,7 +45,7 @@ func fixture(t *testing.T, toolNames ...string) (*Guard, string, string) {
 	must(t, err)
 	t.Cleanup(func() { log.Close() })
 	if len(toolNames) == 0 {
-		toolNames = []string{"list_dir", "read_file", "write_file", "search_files"}
+		toolNames = []string{"list_dir", "read_file", "write_file", "edit_file", "search_files"}
 	}
 	g, err := New("code", toolNames, root, log)
 	must(t, err)
@@ -83,6 +83,11 @@ func TestEscapeAttempts(t *testing.T) {
 		{"write absolute", "write_file", `{"path":"` + filepath.Join(outside, "dir", "evil.txt") + `","content":"x"}`},
 		{"write through symlink dir", "write_file", `{"path":"link-dir/evil.txt","content":"x"}`},
 		{"write over symlink file", "write_file", `{"path":"link-file","content":"x"}`},
+		{"edit dotdot", "edit_file", `{"path":"../outside/secret.txt","old":"secret","new":"x"}`},
+		{"edit absolute", "edit_file", `{"path":"` + abs + `","old":"secret","new":"x"}`},
+		{"edit symlink file", "edit_file", `{"path":"link-file","old":"secret","new":"x"}`},
+		{"edit symlink absolute", "edit_file", `{"path":"link-abs","old":"secret","new":"x"}`},
+		{"edit through symlink dir", "edit_file", `{"path":"link-dir/x.txt","old":"x","new":"y"}`},
 		{"search parent", "search_files", `{"query":"secret","path":".."}`},
 		{"search symlink dir", "search_files", `{"query":"x","path":"link-dir"}`},
 	}
@@ -422,5 +427,51 @@ func TestReadFileForOwner(t *testing.T) {
 	empty, _ := New("chat", nil, "", nil)
 	if _, err := empty.ReadFile("a.txt", 10); err == nil {
 		t.Error("ReadFile on a profile without a root succeeded")
+	}
+}
+
+// edit_file asks before every change and leaves the file alone on a no;
+// approve_edits = false (NoEditApproval) skips the question for edits only.
+func TestEditNeedsApproval(t *testing.T) {
+	ctx := context.Background()
+	edit := `{"path":"a.txt","old":"inside","new":"edited"}`
+	read := func(g *Guard) string {
+		b, _ := os.ReadFile(filepath.Join(g.Root(), "a.txt"))
+		return string(b)
+	}
+
+	g, _, logPath := fixture(t)
+	ap := &fakeApprover{result: approve.Denied}
+	if _, err := g.ForTurn("c", "t", "s", ap).Call(ctx, "edit_file", edit); err == nil {
+		t.Error("denied edit: no error")
+	}
+	if len(ap.asked) != 1 || ap.asked[0] != "edit a.txt: -1 +1 lines\n- inside file\n+ edited file\napply this edit?" {
+		t.Errorf("asked = %q", ap.asked)
+	}
+	if got := read(g); got != "inside file" {
+		t.Errorf("denied edit changed the file: %q", got)
+	}
+
+	ap = &fakeApprover{result: approve.Approved}
+	if _, err := g.ForTurn("c", "t", "s", ap).Call(ctx, "edit_file", edit); err != nil || read(g) != "edited file" {
+		t.Errorf("approved edit: err %v, file %q", err, read(g))
+	}
+	b, _ := os.ReadFile(logPath)
+	lines := strings.Split(strings.TrimSpace(string(b)), "\n")
+	var r audit.ToolCall
+	must(t, json.Unmarshal([]byte(lines[len(lines)-1]), &r))
+	if r.Guard != "allow" || r.Approval != "approved" || r.Notes["matches"] != "1" || len(r.Notes["sha256_before"]) != 64 || r.Notes["sha256_before"] == r.Notes["sha256_after"] {
+		t.Errorf("record = %+v", r)
+	}
+
+	g, _, _ = fixture(t)
+	g.NoEditApproval()
+	ap = &fakeApprover{result: approve.Denied}
+	turn := g.ForTurn("c", "t", "s", ap)
+	if _, err := turn.Call(ctx, "edit_file", edit); err != nil || read(g) != "edited file" {
+		t.Errorf("no-approval edit: err %v, file %q", err, read(g))
+	}
+	if _, err := turn.Call(ctx, "write_file", `{"path":"a.txt","content":"x"}`); err == nil || len(ap.asked) != 1 {
+		t.Errorf("overwrite without approval: err %v, asked %q", err, ap.asked)
 	}
 }

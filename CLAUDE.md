@@ -16,7 +16,8 @@ A small, local-first agent harness in Go for one Apple Silicon Mac: local models
 - M4 (transports, `setup.sh`, LaunchDaemon, first deploy): done. Deployed on the host as LaunchDaemons running as `agent`; CLI colors, web page, Telegram and White Noise tested live. `make rollback` and a reboot tested.
 - M5 (command tool and evals): done. Eval harness done (`make eval`); `qwen3.5:9b` stays the model for now. `run` tool built (PRD D31), deployed and tested from the phone (tree, git init/add/commit with approvals, npm refused). Images on every transport (D34), the CLI line editor (D35), reply labels (D36): deployed. Projects (D37): deployed. Saved conversations (D38): deployed. Project profiles and conversations, `/move` (D42): deployed. `gostafson remote` (D43): deployed. Web search sources (D44): deployed. Progress lines on the web page, `remote` and the CLI (D45), download links for saved files (D46): built, not deployed.
 - M8 (skills, D39): in progress. Steps 1-2 built, not deployed: `internal/skills` (templates filled from `[skills.<name>]` config, `local.md` appended, `/skill`, `skill_load`/`skill_read`, per-profile and cloud limits) and `skills/infographic`; a test fails on a template containing a value from the gitignored files. Next: read-only paths in the guard, hash-pinned scripts (`python3 -I` under `sandbox-exec`), `skills/vault-ingest`.
-- Planned: M9 scheduled tasks and git-synced roots (D40, D41), M10 skill creation. See the PRD before building.
+- M11 (`edit_file`, D47): built, not deployed; evals 15/15 on the new cases.
+- Planned: M9 scheduled tasks and git-synced roots (D40, D41), M10 skill creation, M12 MCP client, tools only (D48). See the PRD before building.
 
 ## Rules
 
@@ -39,7 +40,7 @@ internal/config/     TOML config; API keys from env vars (dev) or a 0600 secrets
 internal/client/     OpenAI-compatible chat completions client (net/http)
 internal/router/     @tag and think=true parsing; Sticky: per-chat profile from the last local tag (PRD D32)
 internal/loop/       agent loop: model call, tools, step limit
-internal/tools/      file tools (list_dir, read_file, write_file, search_files) on an *os.Root; run.go: command list, argument checks, sandbox
+internal/tools/      file tools (list_dir, read_file, write_file, search_files) on an *os.Root; edit.go: edit_file (D47); run.go: command list, argument checks, sandbox
 internal/guard/      default deny, path checks, one os.Root per profile, audit record per call
 internal/audit/      JSONL audit log, trace and span IDs
 internal/approve/    yes/no approval gate with timeout

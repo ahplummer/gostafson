@@ -33,6 +33,10 @@ func TestSavedFile(t *testing.T) {
 	if got := savedFile(ok); got != "graphics/a.html" {
 		t.Errorf("savedFile = %q", got)
 	}
+	edit := loop.Step{Tool: "edit_file", Args: `{"path":"index.html","old":"a","new":"b"}`, Done: true}
+	if got := savedFile(edit); got != "index.html" {
+		t.Errorf("savedFile(edit_file) = %q", got)
+	}
 	for _, s := range []loop.Step{
 		{Tool: "write_file", Args: `{"path":"a.html"}`},                                   // not run yet
 		{Tool: "write_file", Args: `{"path":"a.html"}`, Done: true, Err: errors.New("x")}, // failed or refused

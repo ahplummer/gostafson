@@ -51,6 +51,7 @@ func All() map[string]Tool {
 		"list_dir":     {Def: def("list_dir", "List the entries of a directory. Directories end with /.", pathSchema), Run: listDir},
 		"read_file":    {Def: def("read_file", "Read a text file.", pathSchema), Run: readFile},
 		"write_file":   {Def: def("write_file", "Create or overwrite a text file. Parent directories are created.", writeSchema), Run: writeFile, Confirm: confirmOverwrite},
+		"edit_file":    EditTool(),
 		"search_files": {Def: def("search_files", "Find lines containing a string (case-insensitive) in text files under a directory.", searchSchema), Run: searchFiles},
 		"run":          RunTool(),
 	}

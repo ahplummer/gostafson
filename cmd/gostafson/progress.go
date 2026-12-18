@@ -62,9 +62,9 @@ func progressLine(s loop.Step) string {
 	return strings.TrimSpace(s.Tool + " " + what)
 }
 
-// savedFile is the path a successful write_file call saved, or "".
+// savedFile is the path a successful write_file or edit_file call saved, or "".
 func savedFile(s loop.Step) string {
-	if !s.Done || s.Err != nil || s.Tool != "write_file" {
+	if !s.Done || s.Err != nil || (s.Tool != "write_file" && s.Tool != "edit_file") {
 		return ""
 	}
 	var a struct{ Path string }

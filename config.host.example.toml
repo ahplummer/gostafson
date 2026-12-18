@@ -58,7 +58,7 @@ base_url = "http://127.0.0.1:11434/v1"
 model = "gostafson-qwen3.5-9b"
 think_toggle = true
 temperature = 0.2
-tools = ["list_dir", "read_file", "write_file", "search_files", "run"]
+tools = ["list_dir", "read_file", "write_file", "edit_file", "search_files", "run"]
 root = "/Users/agent/work/napps"
 system_prompt = """
 You are a web developer working on small static and Nostr web apps.
