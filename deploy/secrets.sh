@@ -6,7 +6,7 @@
 set -euo pipefail
 
 n=0
-for pair in OPENROUTER_API_KEY=openrouter GOSTAFSON_TELEGRAM_TOKEN=telegram_token GOSTAFSON_WEB_TOKEN=web_token; do
+for pair in OPENROUTER_API_KEY=openrouter GOSTAFSON_TELEGRAM_TOKEN=telegram_token GOSTAFSON_WEB_TOKEN=web_token GOSTAFSON_OBSIDIAN_MCP_AUTH=obsidian_mcp_auth; do
 	var=${pair%%=*}
 	key=${pair#*=}
 	val=${!var:-}
@@ -20,6 +20,8 @@ for pair in OPENROUTER_API_KEY=openrouter GOSTAFSON_TELEGRAM_TOKEN=telegram_toke
 		exit 1
 		;;
 	esac
+	# The Obsidian MCP token is stored bare; the header it fills needs "Bearer ".
+	[ "$key" = obsidian_mcp_auth ] && val="Bearer $val"
 	printf '%s = "%s"\n' "$key" "$val"
 	echo "  $var -> $key" >&2
 	n=$((n + 1))

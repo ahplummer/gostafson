@@ -393,3 +393,69 @@ profiles = ["default"]
 		}
 	}
 }
+
+func TestMCPConfig(t *testing.T) {
+	dir := t.TempDir()
+	write(t, dir, "secrets.toml", "gh_auth = \"Bearer x\"\nvault_key = \"k\"\n", 0o600)
+	// secrets_file is a top-level key, so it goes before the first table.
+	body := "secrets_file = \"secrets.toml\"\n" + minimal + `
+[profiles.code]
+base_url = "http://localhost:11434/v1"
+model = "m"
+tools = ["mcp:vault/search", "mcp:gh/search_issues"]
+
+[mcp.vault]
+command = ["/usr/local/bin/vault-mcp", "--stdio"]
+env = { API_KEY = "vault_key" }
+network = true
+read = ["~/notes"]
+[mcp.vault.tools.search]
+sha256 = "` + strings.Repeat("a", 64) + `"
+approve = false
+
+[mcp.gh]
+url = "https://example.com/mcp"
+headers = { Authorization = "gh_auth" }
+`
+	c, err := Load(write(t, dir, "c.toml", body, 0o644))
+	if err != nil {
+		t.Fatal(err)
+	}
+	v, gh := c.MCP["vault"], c.MCP["gh"]
+	if v.ResolvedEnv["API_KEY"] != "k" || gh.ResolvedHeaders["Authorization"] != "Bearer x" {
+		t.Errorf("secrets: %v %v", v.ResolvedEnv, gh.ResolvedHeaders)
+	}
+	if v.Dir != filepath.Join(dir, "var", "mcp", "vault") || v.Timeout != 30*time.Second {
+		t.Errorf("defaults: dir %q timeout %s", v.Dir, v.Timeout)
+	}
+	if home, _ := os.UserHomeDir(); v.Read[0] != filepath.Join(home, "notes") {
+		t.Errorf("read = %v", v.Read)
+	}
+	if v.Tools["search"].Asks() || gh.Tools["x"].Asks() == false {
+		t.Error("approve defaults")
+	}
+	if got := c.Profiles["code"].FileTools(); len(got) != 0 {
+		t.Errorf("FileTools = %v", got)
+	}
+
+	bad := map[string]string{
+		"wildcard":        "[profiles.code]\nbase_url = \"http://localhost:1/v1\"\nmodel = \"m\"\ntools = [\"mcp:s/*\"]\n[mcp.s]\nurl = \"https://e.com\"\n",
+		"no server":       "[profiles.code]\nbase_url = \"http://localhost:1/v1\"\nmodel = \"m\"\ntools = [\"mcp:nope/t\"]\n",
+		"cloud":           "[profiles.web]\nbase_url = \"https://openrouter.ai/api/v1\"\nmodel = \"m\"\ntools = [\"mcp:s/t\"]\n[mcp.s]\nurl = \"https://e.com\"\n",
+		"relative cmd":    "[mcp.s]\ncommand = [\"node\", \"server.js\"]\n",
+		"both":            "[mcp.s]\ncommand = [\"/bin/x\"]\nurl = \"https://e.com\"\n",
+		"plain http":      "[mcp.s]\nurl = \"http://example.com/mcp\"\n",
+		"bad hash":        "[mcp.s]\nurl = \"https://e.com\"\n[mcp.s.tools.t]\nsha256 = \"abc\"\n",
+		"network on http": "[mcp.s]\nurl = \"https://e.com\"\nnetwork = true\n",
+	}
+	for name, extra := range bad {
+		if _, err := Load(write(t, dir, "bad.toml", minimal+extra, 0o644)); err == nil {
+			t.Errorf("%s: loaded", name)
+		}
+	}
+	// A remote profile may use a server marked cloud = true.
+	ok := minimal + "[profiles.web]\nbase_url = \"https://openrouter.ai/api/v1\"\nmodel = \"m\"\ntools = [\"mcp:s/t\"]\n[mcp.s]\nurl = \"https://e.com\"\ncloud = true\n"
+	if _, err := Load(write(t, dir, "ok.toml", ok, 0o644)); err != nil {
+		t.Errorf("cloud = true: %v", err)
+	}
+}

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/ahplummer/gostafson/internal/client"
 	"github.com/ahplummer/gostafson/internal/config"
@@ -181,6 +182,24 @@ func TestReplyListsSources(t *testing.T) {
 	}
 	if sys := f.reqs[0].Messages[0].Content; !strings.Contains(sys, "Today is ") {
 		t.Errorf("web search profile's system prompt has no date: %q", sys)
+	}
+}
+
+func TestDateInPrompt(t *testing.T) {
+	for _, on := range []bool{true, false} {
+		f := &fakeChat{replies: []client.Reply{text("ok")}}
+		p := profile(false)
+		p.SystemPrompt = "Be brief."
+		p.Date = on
+		before := time.Now().Format("(2006-01-02)")
+		if _, err := Run(context.Background(), f, nil, Turn{Profile: p, Input: "hi", MaxSteps: 1}); err != nil {
+			t.Fatal(err)
+		}
+		after := time.Now().Format("(2006-01-02)") // differs from before only at midnight
+		sys := f.reqs[0].Messages[0].Content
+		if got := strings.Contains(sys, before) || strings.Contains(sys, after); got != on || !strings.HasPrefix(sys, "Be brief.") {
+			t.Errorf("date = %v: system prompt = %q", on, sys)
+		}
 	}
 }
 

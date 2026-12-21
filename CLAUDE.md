@@ -12,12 +12,13 @@ A small, local-first agent harness in Go for one Apple Silicon Mac: local models
 
 - M1 (chat over CLI with tag routing): done.
 - M2 (file tools, guard with `os.Root`, JSONL audit log): done.
-- M3 (cloud profile rules, OpenRouter data-collection preference, approval gate on the CLI): done; `@claude` (now `@sonnet`) and `@cloud` checked live. Cloud profiles: cloud, sonnet, opus, fable, kimi, luna.
+- M3 (cloud profile rules, OpenRouter data-collection preference, approval gate on the CLI): done; `@claude` (now `@sonnet`) and `@cloud` checked live. Cloud profiles: cloud (Haiku 5.5), web, sonnet, haiku, nano, opus, kimi, luna; all with `provider.zdr = true` in the gitignored configs.
 - M4 (transports, `setup.sh`, LaunchDaemon, first deploy): done. Deployed on the host as LaunchDaemons running as `agent`; CLI colors, web page, Telegram and White Noise tested live. `make rollback` and a reboot tested.
 - M5 (command tool and evals): done. Eval harness done (`make eval`); `qwen3.5:9b` stays the model for now. `run` tool built (PRD D31), deployed and tested from the phone (tree, git init/add/commit with approvals, npm refused). Images on every transport (D34), the CLI line editor (D35), reply labels (D36): deployed. Projects (D37): deployed. Saved conversations (D38): deployed. Project profiles and conversations, `/move` (D42): deployed. `gostafson remote` (D43): deployed. Web search sources (D44): deployed. Progress lines on the web page, `remote` and the CLI (D45), download links for saved files (D46): built, not deployed.
 - M8 (skills, D39): in progress. Steps 1-2 built, not deployed: `internal/skills` (templates filled from `[skills.<name>]` config, `local.md` appended, `/skill`, `skill_load`/`skill_read`, per-profile and cloud limits) and `skills/infographic`; a test fails on a template containing a value from the gitignored files. Next: read-only paths in the guard, hash-pinned scripts (`python3 -I` under `sandbox-exec`), `skills/vault-ingest`.
-- M11 (`edit_file`, D47): built, not deployed; evals 15/15 on the new cases.
-- Planned: M9 scheduled tasks and git-synced roots (D40, D41), M10 skill creation, M12 MCP client, tools only (D48). See the PRD before building.
+- M11 (`edit_file`, D47): done, deployed; evals 15/15 on the new cases.
+- M12 (MCP client, tools only, D48): done, deployed; evals 6/6. First real server is Obsidian on the host (local HTTP), used by the `@vault` profile in the gitignored host config; reads run without asking, writes ask.
+- Planned: M9 scheduled tasks and git-synced roots (D40, D41), M10 skill creation. See the PRD before building.
 
 ## Rules
 
@@ -46,6 +47,7 @@ internal/audit/      JSONL audit log, trace and span IDs
 internal/approve/    yes/no approval gate with timeout
 internal/sessions/   SQLite: saved conversations (titles, summaries, search) and their history (PRD D38)
 internal/media/      image checks, scaling with sips, each chat's current image (PRD D34)
+internal/mcp/        MCP client, tools only (PRD D48): stdio under sandbox-exec or Streamable HTTP, hash-pinned tools, /mcp; mcptest/: test server
 internal/skills/     skill templates: load, fill {{variables}}, local rules, skill_load/skill_read (PRD D39)
 internal/projects/   project dirs, PDF/text/OCR extraction, hybrid search index, project tools (PRD D37)
 internal/lineedit/   CLI line editor: raw mode, history, Tab completion, Ctrl+V images (PRD D35)
@@ -71,7 +73,7 @@ make setup             # run deploy/setup.sh on the host with sudo (agent user, 
 make push-config       # config.host.toml -> /usr/local/etc/gostafson/config.toml (root-owned)
 make push-project NAME=x DIR=~/Docs/x   # a folder's PDFs, text and images into a project's sources on the host
 make push-skills       # skills/ and skills.local/ -> beside the host config (root-owned)
-make push-secrets      # OPENROUTER_API_KEY, GOSTAFSON_TELEGRAM_TOKEN, GOSTAFSON_WEB_TOKEN from this shell to the host
+make push-secrets      # OPENROUTER_API_KEY, GOSTAFSON_TELEGRAM_TOKEN, GOSTAFSON_WEB_TOKEN, GOSTAFSON_OBSIDIAN_MCP_AUTH from this shell to the host
 make deploy | rollback | versions | logs | service-status | service-log
 ```
 

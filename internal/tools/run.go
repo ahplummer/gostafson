@@ -450,13 +450,30 @@ const SandboxExec = "/usr/bin/sandbox-exec"
 // naming an operation outranks one using a wildcard, so the root's allow
 // names the denied operations too.
 func sandboxProfile(dir string, private []string) string {
+	return sandboxRules(dir, private, nil, false)
+}
+
+// SandboxProfile is the profile for a long-running helper such as an MCP
+// server (PRD D48): writes only in dir, reads under /Users only in dir and
+// reads, and no network unless network is true.
+func SandboxProfile(dir string, reads []string, network bool) string {
+	return sandboxRules(dir, privateDirs, reads, network)
+}
+
+func sandboxRules(dir string, private, reads []string, network bool) string {
 	var b strings.Builder
-	b.WriteString("(version 1)\n(allow default)\n(deny network*)\n(deny file-write*)\n")
+	b.WriteString("(version 1)\n(allow default)\n")
+	if !network {
+		b.WriteString("(deny network*)\n")
+	}
+	b.WriteString("(deny file-write*)\n")
 	fmt.Fprintf(&b, "(allow file-write* (subpath %q) (literal \"/dev/null\"))\n", dir)
 	for _, p := range private {
 		fmt.Fprintf(&b, "(deny file-read-data file-read-xattr (subpath %q))\n", p)
 	}
-	fmt.Fprintf(&b, "(allow file-read* file-read-data file-read-xattr (subpath %q))\n", dir)
+	for _, p := range append([]string{dir}, reads...) {
+		fmt.Fprintf(&b, "(allow file-read* file-read-data file-read-xattr (subpath %q))\n", p)
+	}
 	return b.String()
 }
 

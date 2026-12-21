@@ -22,6 +22,7 @@ import (
 	"github.com/ahplummer/gostafson/internal/config"
 	"github.com/ahplummer/gostafson/internal/guard"
 	"github.com/ahplummer/gostafson/internal/loop"
+	"github.com/ahplummer/gostafson/internal/mcp"
 	"github.com/ahplummer/gostafson/internal/media"
 	"github.com/ahplummer/gostafson/internal/projects"
 	"github.com/ahplummer/gostafson/internal/router"
@@ -124,6 +125,9 @@ func run(configPath string, showReasoning bool, logger *slog.Logger) error {
 		guards[name] = g
 	}
 
+	mcpSet := mcp.New(cfg.MCP, auditLog, logger) // servers start on first use (PRD D48)
+	defer mcpSet.Close()
+
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
@@ -134,14 +138,14 @@ func run(configPath string, showReasoning bool, logger *slog.Logger) error {
 	}
 	a := &app{cfg: cfg, router: rt, sticky: sticky, images: images, vision: map[string]bool{}, models: models, store: store, clients: clients, guards: guards, audit: auditLog,
 		showReasoning: showReasoning, log: logger, workers: map[string]chan transport.Message{},
-		projects: projectStore, skills: skillSet, attached: map[string]string{}, loaded: map[string]string{}, listing: map[string][]string{}}
+		projects: projectStore, skills: skillSet, mcp: mcpSet, attached: map[string]string{}, loaded: map[string]string{}, listing: map[string][]string{}}
 	extractor.Describe = a.describeImage
 
 	var trs []transport.Transport
 	var cli *transport.CLI
 	if cfg.CLI.On() {
 		cli = transport.NewStdio()
-		words := []string{"/help", "/new", "/chats", "/chat", "/title", "/delete", "/move", "/profiles", "/projects", "/project", "/skill", "/add", "/status", "/reset", "/exit"}
+		words := []string{"/help", "/new", "/chats", "/chat", "/title", "/delete", "/move", "/profiles", "/projects", "/project", "/skill", "/mcp", "/add", "/status", "/reset", "/exit"}
 		for _, t := range rt.Tags() {
 			words = append(words, "@"+t)
 		}
@@ -210,6 +214,7 @@ type app struct {
 	models        map[string]string // profile -> model, for labeling replies (PRD D36)
 	projects      *projects.Store
 	skills        *skills.Set // enabled skills, filled in (PRD D39)
+	mcp           *mcp.Set    // MCP servers; each profile gets the tools it lists (PRD D48)
 	projMu        sync.Mutex
 	attached      map[string]string   // chat -> attached project (PRD D37)
 	loaded        map[string]string   // chat -> conversation whose profile and project are in sticky/attached (PRD D38)
@@ -405,6 +410,7 @@ func (a *app) handle(ctx context.Context, tr transport.Transport, msg transport.
 		tools = tools.With(proj.Tools())
 	}
 	tools = tools.With(skills.Tools(usable))
+	tools = tools.With(a.mcp.Tools(turnCtx, profile))
 	pr, _ := tr.(transport.Progresser)
 	filer, _ := tr.(transport.Filer)
 	progress := func(s loop.Step) {

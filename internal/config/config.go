@@ -37,6 +37,62 @@ type Config struct {
 	// Default: "skills.local" beside the config file.
 	SkillsLocalDir string            `toml:"skills_local_dir"`
 	Skills         map[string]*Skill `toml:"skills"`
+	// MCP lists the MCP servers whose tools profiles may use (PRD FR-26, D48).
+	MCP map[string]*MCPServer `toml:"mcp"`
+}
+
+// MCPServer is one MCP server: a command run over stdio, or a Streamable HTTP
+// URL. Only tools are used, and only those a profile lists by name
+// ("mcp:<server>/<tool>") and that are pinned here by hash.
+type MCPServer struct {
+	Command []string `toml:"command"` // stdio: argv, the program as an absolute path
+	URL     string   `toml:"url"`     // HTTP: https, or http on loopback
+	// Headers and Env map a header or variable name to the name of a value in
+	// the secrets file, e.g. headers = { Authorization = "github_mcp_auth" }.
+	Headers map[string]string `toml:"headers"`
+	Env     map[string]string `toml:"env"`
+	Network bool              `toml:"network"` // stdio: allow network access (default off)
+	Read    []string          `toml:"read"`    // stdio: more readable paths under /Users
+	Dir     string            `toml:"dir"`     // stdio: its scratch directory; default <sessions dir>/mcp/<name>
+	Cloud   bool              `toml:"cloud"`   // remote profiles may use its tools
+	// Timeout limits each call. Default 30s.
+	Timeout time.Duration       `toml:"timeout"`
+	Tools   map[string]*MCPTool `toml:"tools"`
+
+	ResolvedHeaders map[string]string `toml:"-"`
+	ResolvedEnv     map[string]string `toml:"-"`
+}
+
+// MCPTool pins one tool. A tool runs only while the server's name,
+// description and input schema for it hash to SHA256 (/mcp shows the hash).
+type MCPTool struct {
+	SHA256  string `toml:"sha256"`
+	Approve *bool  `toml:"approve"` // false: calls don't ask; default true
+}
+
+// Asks reports whether calls to the tool ask the owner first.
+func (t *MCPTool) Asks() bool { return t == nil || t.Approve == nil || *t.Approve }
+
+// MCPRef splits a profile tool entry "mcp:<server>/<tool>"; ok is false for
+// built-in tool names.
+func MCPRef(entry string) (server, tool string, ok bool) {
+	rest, ok := strings.CutPrefix(entry, "mcp:")
+	if !ok {
+		return "", "", false
+	}
+	server, tool, _ = strings.Cut(rest, "/")
+	return server, tool, true
+}
+
+// FileTools returns the profile's built-in tool names, without MCP entries.
+func (p *Profile) FileTools() []string {
+	var out []string
+	for _, t := range p.Tools {
+		if _, _, ok := MCPRef(t); !ok {
+			out = append(out, t)
+		}
+	}
+	return out
 }
 
 // Skill enables one skill template and fills it in (PRD D39). Only skills
@@ -155,6 +211,9 @@ type Profile struct {
 	// ApproveEdits = false lets edit_file run without asking (PRD FR-25), for
 	// roots where git can undo a change. Unset means true.
 	ApproveEdits *bool `toml:"approve_edits"`
+	// Date = true adds today's date to the system prompt. Profiles with
+	// Plugins (web search) always get it.
+	Date bool `toml:"date"`
 
 	ResolvedAPIKey string `toml:"-"`
 	// MissingKey is set when the profile needs a key that isn't available, e.g.
@@ -201,6 +260,21 @@ func Load(path string) (*Config, error) {
 		c.SkillsLocalDir = "skills.local"
 	}
 	c.SkillsDir = resolve(base, expandHome(c.SkillsDir))
+	for name, m := range c.MCP {
+		if m == nil {
+			continue
+		}
+		if m.Dir == "" {
+			m.Dir = filepath.Join(filepath.Dir(c.Sessions.Path), "mcp", name)
+		}
+		m.Dir = resolve(base, expandHome(m.Dir))
+		for i, r := range m.Read {
+			m.Read[i] = resolve(base, expandHome(r))
+		}
+		if m.Timeout == 0 {
+			m.Timeout = 30 * time.Second
+		}
+	}
 	c.SkillsLocalDir = resolve(base, expandHome(c.SkillsLocalDir))
 
 	if err := c.validate(); err != nil {
@@ -315,10 +389,11 @@ func (c *Config) validate() error {
 		if p.APIKey != "" && p.APIKeyEnv != "" {
 			errs = append(errs, fmt.Errorf("profiles.%s: set api_key or api_key_env, not both", name))
 		}
-		if len(p.Tools) > 0 && p.Root == "" {
+		if len(p.FileTools()) > 0 && p.Root == "" {
 			errs = append(errs, fmt.Errorf("profiles.%s: tools are set but root is not", name))
 		}
-		if len(p.Tools) > 0 && !IsLocal(p.BaseURL) && !p.RemoteFileTools {
+		errs = append(errs, c.checkMCPRefs(name, p)...)
+		if len(p.FileTools()) > 0 && !IsLocal(p.BaseURL) && !p.RemoteFileTools {
 			errs = append(errs, fmt.Errorf("profiles.%s: %s is not on this machine, so it gets no file tools; set allow_remote_file_tools = true to override", name, p.BaseURL))
 		}
 		if p.APIKey != "" && c.SecretsFile == "" {
@@ -346,6 +421,9 @@ func (c *Config) validate() error {
 			}
 		}
 	}
+	for _, name := range sortedKeys(c.MCP) {
+		errs = append(errs, c.checkMCPServer(name, c.MCP[name])...)
+	}
 	if c.WhiteNoise.Socket != "" && len(c.WhiteNoise.AllowedSenders) == 0 {
 		errs = append(errs, errors.New("whitenoise.allowed_senders is required: your npub"))
 	}
@@ -365,6 +443,11 @@ func (c *Config) validate() error {
 // tokens. The file must not be readable by group or others.
 func (c *Config) loadSecrets() error {
 	needed := c.Web.Token != "" || c.Telegram.Token != ""
+	for _, m := range c.MCP {
+		if m != nil && len(m.Headers)+len(m.Env) > 0 {
+			needed = true
+		}
+	}
 	for _, p := range c.Profiles {
 		if p.APIKey != "" {
 			needed = true
@@ -402,6 +485,28 @@ func (c *Config) loadSecrets() error {
 		}
 		if p.ResolvedAPIKey, err = lookup("profiles."+name+".api_key", p.APIKey); err != nil {
 			return err
+		}
+	}
+	for _, name := range sortedKeys(c.MCP) {
+		m := c.MCP[name]
+		if m == nil {
+			continue
+		}
+		for _, set := range []struct {
+			field string
+			from  map[string]string
+			to    *map[string]string
+		}{{"headers", m.Headers, &m.ResolvedHeaders}, {"env", m.Env, &m.ResolvedEnv}} {
+			for k, secret := range set.from {
+				v, err := lookup(fmt.Sprintf("mcp.%s.%s.%s", name, set.field, k), secret)
+				if err != nil {
+					return err
+				}
+				if *set.to == nil {
+					*set.to = map[string]string{}
+				}
+				(*set.to)[k] = v
+			}
 		}
 	}
 	if c.Web.Token != "" {
@@ -493,4 +598,84 @@ func resolve(base, p string) string {
 		return p
 	}
 	return filepath.Join(base, p)
+}
+
+// mcpToolName is what a tool name in "mcp:<server>/<tool>" may contain: the
+// model sees it as <server>__<tool>, and function names allow only these.
+var mcpToolName = regexp.MustCompile(`^[A-Za-z0-9_-]{1,48}$`)
+
+// checkMCPRefs checks a profile's "mcp:<server>/<tool>" entries: the server
+// exists, the tool is named (no wildcards), and a remote profile only uses
+// servers marked cloud = true (PRD D48).
+func (c *Config) checkMCPRefs(name string, p *Profile) []error {
+	var errs []error
+	for _, entry := range p.Tools {
+		server, tool, ok := MCPRef(entry)
+		if !ok {
+			continue
+		}
+		m, found := c.MCP[server]
+		switch {
+		case !found || m == nil:
+			errs = append(errs, fmt.Errorf("profiles.%s.tools: %q names no [mcp.%s] server", name, entry, server))
+		case !mcpToolName.MatchString(tool):
+			errs = append(errs, fmt.Errorf("profiles.%s.tools: %q: name one tool (letters, digits, _ or -); wildcards are not allowed", name, entry))
+		case p.Remote() && !m.Cloud:
+			errs = append(errs, fmt.Errorf("profiles.%s.tools: %q: %s is not on this machine, and mcp.%s has no cloud = true", name, entry, p.BaseURL, server))
+		}
+	}
+	return errs
+}
+
+func (c *Config) checkMCPServer(name string, m *MCPServer) []error {
+	if m == nil {
+		return nil
+	}
+	var errs []error
+	if !profileName.MatchString(name) {
+		errs = append(errs, fmt.Errorf("mcp server name %q: use lowercase letters, digits, - or _", name))
+	}
+	switch {
+	case (len(m.Command) > 0) == (m.URL != ""):
+		errs = append(errs, fmt.Errorf("mcp.%s: set command (stdio) or url (HTTP), not both", name))
+	case len(m.Command) > 0:
+		if !filepath.IsAbs(m.Command[0]) {
+			errs = append(errs, fmt.Errorf("mcp.%s.command: the program must be an absolute path, not %q", name, m.Command[0]))
+		}
+		if len(m.Headers) > 0 {
+			errs = append(errs, fmt.Errorf("mcp.%s.headers: only for url servers", name))
+		}
+	default:
+		u, err := url.Parse(m.URL)
+		if err != nil || (u.Scheme != "https" && !(u.Scheme == "http" && IsLocal(m.URL))) {
+			errs = append(errs, fmt.Errorf("mcp.%s.url: use https (or http on this machine), not %q", name, m.URL))
+		}
+		if len(m.Env) > 0 || m.Network || len(m.Read) > 0 {
+			errs = append(errs, fmt.Errorf("mcp.%s: env, network and read are only for command servers", name))
+		}
+	}
+	if (len(m.Headers) > 0 || len(m.Env) > 0) && c.SecretsFile == "" {
+		errs = append(errs, fmt.Errorf("mcp.%s: headers and env name values in the secrets file, but secrets_file is not set", name))
+	}
+	for tool, t := range m.Tools {
+		if !mcpToolName.MatchString(tool) {
+			errs = append(errs, fmt.Errorf("mcp.%s.tools.%s: letters, digits, _ or - only", name, tool))
+		}
+		if t != nil && t.SHA256 != "" && !regexp.MustCompile(`^[0-9a-f]{64}$`).MatchString(t.SHA256) {
+			errs = append(errs, fmt.Errorf("mcp.%s.tools.%s.sha256: 64 lowercase hex digits, as /mcp shows it", name, tool))
+		}
+	}
+	if m.Timeout < 0 {
+		errs = append(errs, fmt.Errorf("mcp.%s.timeout must not be negative", name))
+	}
+	return errs
+}
+
+func sortedKeys[V any](m map[string]V) []string {
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	return keys
 }

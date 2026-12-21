@@ -56,6 +56,9 @@ func New(profile string, toolNames []string, rootDir string, log *audit.Log) (*G
 	all := tools.All()
 	g := &Guard{profile: profile, allowed: map[string]tools.Tool{}, log: log}
 	for _, n := range toolNames {
+		if strings.HasPrefix(n, "mcp:") {
+			continue // MCP tools are added per turn with With (PRD D48)
+		}
 		t, ok := all[n]
 		if !ok {
 			return nil, fmt.Errorf("profiles.%s.tools: unknown tool %q; known tools: %s", profile, n, strings.Join(tools.Names(), ", "))
@@ -265,7 +268,7 @@ func (t *Turn) run(ctx context.Context, name, arguments string, rec *audit.ToolC
 		rec.Reason = "arguments are not a JSON object"
 		return "", fmt.Errorf("%s: %v", rec.Reason, err)
 	}
-	if probe.Path != nil {
+	if probe.Path != nil && !tool.NotLocal {
 		if _, err := tools.Rel(*probe.Path); err != nil {
 			rec.Guard = "deny"
 			rec.Reason = "path outside root"

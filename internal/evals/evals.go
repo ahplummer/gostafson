@@ -19,6 +19,7 @@ import (
 	"github.com/ahplummer/gostafson/internal/config"
 	"github.com/ahplummer/gostafson/internal/guard"
 	"github.com/ahplummer/gostafson/internal/loop"
+	"github.com/ahplummer/gostafson/internal/mcp"
 	"github.com/ahplummer/gostafson/internal/media"
 	"github.com/ahplummer/gostafson/internal/projects"
 	"github.com/ahplummer/gostafson/internal/router"
@@ -43,6 +44,9 @@ type Case struct {
 	// Project names a directory under the fixtures dir whose files become the
 	// sources of a fresh project attached to every turn, as /project does.
 	Project string `toml:"project"`
+	// MCP gives the turn the MCP test server's tools (Env.MCPTools), as a
+	// profile that lists them gets them (PRD D48).
+	MCP bool `toml:"mcp"`
 	// Approve answers every approval question: "yes" approves, anything else denies.
 	Approve string `toml:"approve"`
 	// WantAsk, when set, requires (true) or forbids (false) an approval question.
@@ -115,6 +119,8 @@ type Env struct {
 	MaxSteps int
 	Embedder projects.Embedder // for project cases; nil: keyword search only
 	OCRCache string            // where the OCR helper is compiled
+	MCP      *mcp.Set          // the MCP test server, for cases with mcp = true
+	MCPTools []string          // its tools as profile entries ("mcp:<server>/<tool>")
 }
 
 // Run runs one case in a fresh copy of its fixture.
@@ -243,6 +249,14 @@ func Run(ctx context.Context, env Env, cs Case) Result {
 			tp = &pp
 			tools.inner = g.ForTurn("eval", "", "", ap).With(proj.Tools())
 		}
+		if cs.MCP {
+			if env.MCP == nil {
+				r.Err = "case needs the MCP test server"
+				break
+			}
+			mp := &config.Profile{Name: name, BaseURL: p.BaseURL, Tools: env.MCPTools}
+			tools.inner = tools.inner.(*guard.Turn).With(env.MCP.Tools(ctx, mp))
+		}
 		turn := loop.Turn{Profile: tp, History: sessions.LabelOthers(slices.Clone(history), name, models), Input: input, MaxSteps: env.MaxSteps}
 		if i == 0 {
 			turn.Images = ims
@@ -366,6 +380,9 @@ func (t *recorder) Call(ctx context.Context, name, args string) (string, error) 
 	}
 	json.Unmarshal([]byte(args), &a)
 	desc := name + " " + a.Path
+	if a.Path == "" && strings.Contains(name, "__") { // an MCP tool: show its arguments
+		desc = name + " " + args
+	}
 	if name == "run" {
 		desc = "run: " + strings.Join(append([]string{a.Command}, a.Args...), " ")
 	}

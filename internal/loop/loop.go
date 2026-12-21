@@ -72,9 +72,10 @@ func Run(ctx context.Context, c Chatter, tools Tools, t Turn) (Result, error) {
 
 	msgs := make([]client.Message, 0, len(t.History)+2)
 	system := t.Profile.SystemPrompt
-	if len(t.Profile.Plugins) > 0 {
-		// Web search answers "latest" questions against today's date.
-		system = strings.TrimSpace(system + "\n\nToday is " + time.Now().Format("Monday, January 2, 2006") + ".")
+	if t.Profile.Date || len(t.Profile.Plugins) > 0 {
+		// Web search answers "latest" questions against today's date. The ISO
+		// form is for tools that look dates up, such as in file names.
+		system = strings.TrimSpace(system + "\n\nToday is " + time.Now().Format("Monday, January 2, 2006 (2006-01-02)") + ".")
 	}
 	if system != "" {
 		msgs = append(msgs, client.Message{Role: "system", Content: system})

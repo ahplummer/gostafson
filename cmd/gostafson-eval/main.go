@@ -26,6 +26,8 @@ import (
 	"github.com/ahplummer/gostafson/internal/config"
 	"github.com/ahplummer/gostafson/internal/evals"
 	"github.com/ahplummer/gostafson/internal/loop"
+	"github.com/ahplummer/gostafson/internal/mcp"
+	"github.com/ahplummer/gostafson/internal/mcp/mcptest"
 	"github.com/ahplummer/gostafson/internal/projects"
 )
 
@@ -41,8 +43,13 @@ func main() {
 		cache    = flag.Bool("cache", true, "check prompt-cache reuse per model")
 		outDir   = flag.String("out", "var/evals", "directory for the JSONL results")
 		timeout  = flag.Duration("timeout", 5*time.Minute, "limit per case")
+		mcpServe = flag.Bool("mcp-test-server", false, "serve the MCP test server on stdin and stdout (started by cases with mcp = true)")
 	)
 	flag.Parse()
+	if *mcpServe {
+		mcptest.ServeStdio(os.Stdin, os.Stdout, mcptest.Options{})
+		return
+	}
 	if err := run(*cfgPath, *casesF, *fixtures, *models, *only, *repeat, *ctxSize, *cache, *outDir, *timeout); err != nil {
 		fmt.Fprintln(os.Stderr, "error:", err)
 		os.Exit(1)
@@ -71,6 +78,24 @@ func run(cfgPath, casesF, fixtures, models, only string, repeat, ctxSize int, ca
 			return fmt.Errorf("case %s: profile %q is remote; evals run local models only", c.Name, c.Profile)
 		}
 	}
+	// Cases with mcp = true use the MCP test server: this binary, started
+	// again with -mcp-test-server, sandboxed like any stdio server.
+	var mcpSet *mcp.Set
+	if slices.ContainsFunc(cases, func(c evals.Case) bool { return c.MCP }) {
+		exe, err := os.Executable()
+		if err != nil {
+			return err
+		}
+		dir, err := os.MkdirTemp("", "gostafson-eval-mcp-")
+		if err != nil {
+			return err
+		}
+		defer os.RemoveAll(dir)
+		mcpSet = mcp.New(map[string]*config.MCPServer{"shop": {Command: []string{exe, "-mcp-test-server"}, Dir: dir,
+			Timeout: 30 * time.Second, Tools: mcptest.Options{}.Pins("lookup_order", "cancel_order")}}, nil, nil)
+		defer mcpSet.Close()
+	}
+
 	var list []string // empty entry: each profile's own model
 	if models == "" {
 		list = []string{""}
@@ -95,7 +120,8 @@ func run(cfgPath, casesF, fixtures, models, only string, repeat, ctxSize int, ca
 		s := summary{model: m}
 		env := evals.Env{Profiles: map[string]*config.Profile{}, Clients: map[string]loop.Chatter{},
 			Default: cfg.DefaultProfile, Fixtures: fixtures, MaxSteps: cfg.Loop.MaxSteps,
-			OCRCache: filepath.Join(os.TempDir(), "gostafson-eval-ocr")}
+			OCRCache: filepath.Join(os.TempDir(), "gostafson-eval-ocr"),
+			MCP:      mcpSet, MCPTools: []string{"mcp:shop/lookup_order", "mcp:shop/cancel_order"}}
 		if m := cfg.Projects.EmbedModel; m != "none" {
 			env.Embedder = &projects.OllamaEmbedder{Client: client.New(cfg.Profiles[cfg.DefaultProfile].BaseURL, ""), Model: m}
 		}

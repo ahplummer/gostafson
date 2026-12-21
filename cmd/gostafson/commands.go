@@ -25,6 +25,8 @@ func (a *app) command(ctx context.Context, chatID, text string) string {
 		return a.skillList(chatID)
 	case "/status":
 		return a.status(ctx, chatID)
+	case "/mcp":
+		return a.mcp.Report(ctx, a.cfg.Profiles)
 	default:
 		return a.help(chatID)
 	}
@@ -46,6 +48,7 @@ func (a *app) help(chatID string) string {
   /project cloud on|off   let cloud profiles use the attached project (off by default)
   /project new <name>   create a project; send files with the caption /add to add sources
   /skill     list skills; /skill <name> <request> follows one for that message
+  /mcp       MCP servers, their tools, and the hash to pin each one
   /help      this list
   /exit      quit (CLI only; also /quit or Ctrl-D)
 tags: %[1]s (no tag: @%[2]s)

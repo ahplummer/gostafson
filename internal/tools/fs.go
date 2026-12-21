@@ -43,6 +43,9 @@ type Tool struct {
 	// Check, if set, validates the arguments before anything else; an error
 	// refuses the call (logged as denied, not as a failed run).
 	Check func(root *os.Root, args json.RawMessage) error
+	// NotLocal marks a tool whose "path" argument isn't a file under the
+	// root (an MCP tool's), so the guard doesn't check it as one.
+	NotLocal bool
 }
 
 // All returns every tool by name.

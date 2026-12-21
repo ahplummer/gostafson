@@ -62,6 +62,8 @@ turn_timeout = "120s"
 # root: the only directory the tools can touch (enforced with os.Root).
 # A profile whose base_url isn't localhost gets no file tools unless
 # allow_remote_file_tools = true.
+# date = true adds today's date to the system prompt, for questions like "what
+# did I write today?". Profiles with plugins (web search) always get it.
 
 # Projects (PRD D37): "/project NAME" in a chat. One directory per project;
 # sources are indexed for keyword and meaning search.
@@ -144,3 +146,32 @@ Don't repeat a file's contents in your reply unless asked; say what you found or
 # vars = { output_dir = "graphics" }  # saved inside the profile's root
 # profiles = ["code"]                 # it writes a file: a profile with write_file
 # cloud = false                       # true lets cloud profiles load it too
+
+# MCP servers (PRD D48): tools only. A profile uses a tool only when it lists
+# it by name, tools = [..., "mcp:<server>/<tool>"] (no wildcards), and only
+# while the tool matches its pin below. /mcp starts each server and shows its
+# tools with the sha256 to pin; a tool the server changes or adds stays off
+# until you pin it. Every call asks y/N unless the tool has approve = false.
+# Cloud profiles get a server's tools only with cloud = true.
+#
+# A command server runs as the agent user under sandbox-exec: writes only in
+# dir, no reads under /Users except dir and read, no network unless
+# network = true. env and headers name values in the secrets file.
+# [mcp.notes]
+# command = ["/opt/homebrew/bin/notes-mcp", "--stdio"]  # absolute path
+# env = { NOTES_API_KEY = "notes_api_key" }            # name in secrets_file
+# network = true          # e.g. to reach an app's API on 127.0.0.1
+# read = []               # more readable paths under /Users
+# dir = "var/mcp/notes"   # default: mcp/<name> beside the sessions database
+# timeout = "30s"         # per call
+# [mcp.notes.tools.search]
+# sha256 = "<from /mcp>"
+# approve = false         # read-only tool: no question
+#
+# An HTTP server (Streamable HTTP): https, or http on this machine. Its calls
+# send their arguments off the host.
+# [mcp.issues]
+# url = "https://example.com/mcp"
+# headers = { Authorization = "issues_mcp_auth" }  # "Bearer ..." in secrets_file
+# [mcp.issues.tools.search_issues]
+# sha256 = "<from /mcp>"
